@@ -55,7 +55,6 @@ public class SettlementSplitByType : SettlementBase
                 if (!isFirstPage)
                     document.Add(new AreaBreak());
                 document.Add(getHeaderParagraph(item, address, meter));
-                document.Add(await getMeterReadingSummary(item, address.Id, meter.Id));
 
                 isFirstPage = false;
                 energyType = item.EnergyType;
@@ -63,6 +62,7 @@ public class SettlementSplitByType : SettlementBase
                 var parameterPeriod = getCalculationPeriod(item, address.Id, parameterSelection.PredictMissingData);
 
                 _periodicDataList = await LibPeriodicDate.GetRangeAsync(parameterPeriod);
+                document.Add(await getMeterReadingSummary(item, address.Id, meter.Id, _periodicDataList));
                 _settlementDataList = await _unitOfWork.CostCategoriesRepo.MapCostCategories(_periodicDataList);
                 if (parameterSelection.ShowRates == false)
                     _settlementDataList = mergeSettlementData(_settlementDataList);

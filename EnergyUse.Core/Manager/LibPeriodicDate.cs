@@ -753,11 +753,23 @@ public class LibPeriodicDate : IDisposable
             else
                 lastDate = _parameterPeriod.StartRange;
 
-            if (lastDate < _parameterPeriod.EndRange)
+            var firstMissingDay = lastDate.AddDays(1);
+            if (_parameterPeriod.PeriodType == Period.SettlementDay)
+            {
+                // A reading closes the preceding day and is the starting stand for its own day.
+                var latestReadingDate = _lastrow.RegistrationDate.Date;
+                firstMissingDay = latestReadingDate < _parameterPeriod.StartRange.Date
+                    ? _parameterPeriod.StartRange.Date
+                    : latestReadingDate;
+                if (_periodicDataList.Any(day => day.ValueX.Date == firstMissingDay))
+                    firstMissingDay = firstMissingDay.AddDays(1);
+            }
+
+            if (firstMissingDay <= _parameterPeriod.EndRange)
             {
                 List<AvgMeterRate> avgByPeriodList = await getAvgByPeriodList(_parameterPeriod.EnergyType.Id, _parameterPeriod.AddressId);
 
-                for (var day = lastDate.AddDays(1); day.Date <= _parameterPeriod.EndRange; day = day.AddDays(1))
+                for (var day = firstMissingDay; day.Date <= _parameterPeriod.EndRange; day = day.AddDays(1))
                 {
                     // Check if day is missing
                     var missingDay = _periodicDataList.Where(x => x.ValueX.Date == day.Date).FirstOrDefault();
@@ -829,7 +841,11 @@ public class LibPeriodicDate : IDisposable
 
             PeriodicDataPerDay lastSelectedDate = _periodicDataList.OrderByDescending(o => o.ValueX).FirstOrDefault();
 
-            if (_lastrow.RegistrationDate.Date == lastSelectedDate.ValueX.Date && lastSelectedDate != null && lastSelectedDate.ValueY == 0)
+            var hasNoDelta = _parameterPeriod.PeriodType == Period.SettlementDay
+                ? lastSelectedDate.ValueYNormal == 0 && lastSelectedDate.ValueYLow == 0
+                  && lastSelectedDate.ValueYReturnNormal == 0 && lastSelectedDate.ValueYReturnLow == 0
+                : lastSelectedDate.ValueY == 0;
+            if (_lastrow.RegistrationDate.Date == lastSelectedDate.ValueX.Date && hasNoDelta)
                 _periodicDataList.Remove(lastSelectedDate);
         }
     }

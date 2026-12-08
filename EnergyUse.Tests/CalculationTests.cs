@@ -533,7 +533,7 @@ public class CalculationTests
         var parameters = new ParameterSelection
         {
             AddressId = 1, StartRange = selection.StartRange, EndRange = selection.EndRange,
-            ShowRates = true, SelectedEnergyTypeList = [selection]
+            PredictMissingData = true, ShowRates = true, SelectedEnergyTypeList = [selection]
         };
 
         var path = splitByType
@@ -548,6 +548,57 @@ public class CalculationTests
             Assert.DoesNotContain(99m.ToString("##0.00"), text);
             Assert.Contains("100", text);
             Assert.Contains("110", text);
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task SettlementReportsIdentifyMeasuredOrForecastClosingReadings(bool splitByType, bool predict)
+    {
+        using var db = new TestDatabase();
+        var energyType = db.Context.EnergyTypes.Single(type => type.Id == 1);
+        energyType.HasNormalAndLow = true;
+        energyType.HasEnergyReturn = true;
+        db.AddReading(12m, 4m);
+        var previous = db.Context.MeterReadings.Single();
+        previous.DeltaLow = 8m;
+        previous.ReturnDeliveryDeltaLow = 2m;
+        db.Context.MeterReadings.Add(new MeterReading
+        {
+            MeterId = 1, EnergyTypeId = 1, RegistrationDate = day.AddDays(1),
+            RateNormal = 100m, RateLow = 200m, ReturnDeliveryNormal = 300m, ReturnDeliveryLow = 400m
+        });
+        db.Context.SaveChanges();
+        db.AddRate(1, 0.25m, day, day.AddDays(2));
+        var selection = new SelectedEnergyType
+        {
+            EnergyType = energyType, TarifGroup = 1, StartRange = day.AddDays(1), EndRange = day.AddDays(2)
+        };
+        var parameters = new ParameterSelection
+        {
+            AddressId = 1, StartRange = selection.StartRange, EndRange = selection.EndRange,
+            PredictMissingData = predict, SelectedEnergyTypeList = [selection]
+        };
+
+        var path = splitByType
+            ? await new EnergyUse.Core.Reports.SettlementSplitByType(db.Path).GetSettlementPdfAsync(parameters)
+            : await new EnergyUse.Core.Reports.SettlementCompact(db.Path).GetSettlementPdfAsync(parameters);
+        try
+        {
+            using var pdf = new iText.Kernel.Pdf.PdfDocument(new iText.Kernel.Pdf.PdfReader(path));
+            var text = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(pdf.GetPage(1));
+            Assert.Contains(predict ? "Eindstand (prognose)" : "Stand op 16-02-2024", text);
+            Assert.Contains(predict ? "Levering normaal 100 106" : "Levering normaal 100 100", text);
+            Assert.Contains(predict ? "Levering dal 200 204" : "Levering dal 200 200", text);
+            Assert.Contains(predict ? "Teruglevering normaal 300 302" : "Teruglevering normaal 300 300", text);
+            Assert.Contains(predict ? "Teruglevering dal 400 401" : "Teruglevering dal 400 400", text);
         }
         finally
         {

@@ -420,12 +420,22 @@ public class SettlementBase : ReportBase
         return new Paragraph(headerText);
     }
 
-    internal async Task<Table> getMeterReadingSummary(SelectedEnergyType item, long addressId, long meterId)
+    internal async Task<Table> getMeterReadingSummary(SelectedEnergyType item, long addressId, long meterId,
+        IReadOnlyList<PeriodicData> periodicData)
     {
         var startReading = await _unitOfWork.MeterReadingRepo.SelectRow(
             item.StartRange, item.EnergyType.Id, addressId, meterId);
         var endReading = await _unitOfWork.MeterReadingRepo.SelectRow(
             item.EndRange, item.EnergyType.Id, addressId, meterId);
+        var forecast = Array.Empty<PeriodicData>();
+        if (endReading != null && endReading.RegistrationDate.Date < item.EndRange.Date)
+        {
+            var lastReadingDate = endReading.RegistrationDate.Date;
+            var predictedDays = periodicData.Where(day => day.IsPredicted
+                && day.ValueXDate.Date >= lastReadingDate && day.ValueXDate.Date < item.EndRange.Date).ToArray();
+            if (predictedDays.Select(day => day.ValueXDate.Date).Distinct().Count() == (item.EndRange.Date - lastReadingDate).Days)
+                forecast = predictedDays;
+        }
         var table = new Table(iText.Layout.Properties.UnitValue.CreatePercentArray(new float[] { 50, 25, 25 }))
             .UseAllAvailableWidth()
             .SetFixedLayout()
@@ -436,20 +446,31 @@ public class SettlementBase : ReportBase
             $"Standen notaperiode: {item.StartRange:dd-MM-yyyy} - {item.EndRange:dd-MM-yyyy}",
             1, 3, iText.Layout.Properties.TextAlignment.LEFT));
         table.AddHeaderCell(GetBoldText("Telwerk", cellAlignment: iText.Layout.Properties.TextAlignment.LEFT));
-        table.AddHeaderCell(GetBoldText("Beginstand"));
-        table.AddHeaderCell(GetBoldText("Eindstand"));
+        table.AddHeaderCell(GetBoldText(readingHeading("Beginstand", startReading, item.StartRange)));
+        table.AddHeaderCell(GetBoldText(forecast.Length > 0
+            ? "Eindstand (prognose)"
+            : readingHeading("Eindstand", endReading, item.EndRange)));
 
-        addReading("Levering normaal", startReading?.RateNormal, endReading?.RateNormal);
+        addReading("Levering normaal", startReading?.RateNormal, endReading?.RateNormal + forecast.Sum(day => day.ValueYNormal));
         if (item.EnergyType.HasNormalAndLow)
-            addReading("Levering dal", startReading?.RateLow, endReading?.RateLow);
+            addReading("Levering dal", startReading?.RateLow, endReading?.RateLow + forecast.Sum(day => day.ValueYLow));
         if (item.EnergyType.HasEnergyReturn)
         {
-            addReading("Teruglevering normaal", startReading?.ReturnDeliveryNormal, endReading?.ReturnDeliveryNormal);
+            addReading("Teruglevering normaal", startReading?.ReturnDeliveryNormal,
+                endReading?.ReturnDeliveryNormal + forecast.Sum(day => day.ValueYReturnNormal));
             if (item.EnergyType.HasNormalAndLow)
-                addReading("Teruglevering dal", startReading?.ReturnDeliveryLow, endReading?.ReturnDeliveryLow);
+                addReading("Teruglevering dal", startReading?.ReturnDeliveryLow,
+                    endReading?.ReturnDeliveryLow + forecast.Sum(day => day.ValueYReturnLow));
         }
 
         return table;
+
+        static string readingHeading(string heading, Models.MeterReading? reading, DateTime requestedDate)
+        {
+            return reading != null && reading.RegistrationDate.Date != requestedDate.Date
+                ? $"Stand op {reading.RegistrationDate:dd-MM-yyyy}"
+                : heading;
+        }
 
         void addReading(string description, decimal? start, decimal? end)
         {
