@@ -18,7 +18,7 @@ public sealed class MeterReadingImport(string databaseFile)
             .Where(m => m.AddressId == addressId && m.EnergyTypeId == energyTypeId).OrderBy(m => m.Id).ToListAsync();
         var stored = await readings(context, addressId, energyTypeId).AsNoTracking().ToListAsync();
         var indexed = source.Select((reading, index) => (Reading: copy(reading),
-            Line: reading is CsvMeterReading csv ? csv.SourceRow : index + 2)).ToList();
+            Line: reading is SourceMeterReading sourceReading ? sourceReading.SourceRow : index + 2)).ToList();
         if (indexed.Any(item => item.Reading.RateNormal < 0 || item.Reading.RateLow < 0 ||
             item.Reading.ReturnDeliveryNormal < 0 || item.Reading.ReturnDeliveryLow < 0))
             throw new InvalidDataException("Meter readings cannot be negative.");
@@ -126,7 +126,7 @@ public sealed class MeterReadingImport(string databaseFile)
             changedDays.Add((existing.MeterId, existing.RegistrationDate.Date));
             count++;
         }
-        // Include neighbours outside the CSV range so historical corrections keep their deltas consistent.
+        // Include neighbours outside the import range so historical corrections keep their deltas consistent.
         foreach (var meterId in affected)
         {
             var meterRows = current.Where(item => item.MeterId == meterId).OrderBy(item => item.RegistrationDate).ToList();

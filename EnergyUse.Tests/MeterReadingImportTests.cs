@@ -1,4 +1,4 @@
-using EnergyUse.Core.Context;
+﻿using EnergyUse.Core.Context;
 using EnergyUse.Core.Import;
 using EnergyUse.Core.Manager;
 using EnergyUse.Models;
@@ -12,6 +12,9 @@ public class MeterReadingImportTests : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"energy-import-{Guid.NewGuid():N}");
     private string database => Path.Combine(_directory, "test.db");
     private MeterReadingImport importer => new(database);
+    private ImportDefinition greenChoice => new ImportDefinitionStore(database).Load()
+        .Single(definition => definition.Id == "GreenChoice");
+    private ImportDefinition eneco => new ImportDefinitionStore(database).Load().Single(definition => definition.Id == "Eneco");
     private static readonly DateTime day = new(2026, 1, 10);
 
     public MeterReadingImportTests()
@@ -196,12 +199,12 @@ public class MeterReadingImportTests : IDisposable
     {
         var file = Path.Combine(_directory, "import.csv");
         File.WriteAllText(file, string.Join(newline, "Date;Normal;Low;ReturnNormal;ReturnLow", "2026-01-10;100;0;0;0", ";;;;", "2026-01-11;110;0;0;0", ""));
-        var source = LibEpplus.ReadCsvFile(file, new EnergyType { Id = 1 }, new Meter { Id = 1 });
+        var source = ImportFileReader.Read(file, greenChoice, new EnergyType { Id = 1 }, new Meter { Id = 1 });
         Assert.Equal(2, source.Count);
         var preview = await prepare(source.ToArray());
         Assert.Equal(new[] { "2", "4" }, preview.Rows.Select(item => item.SourceRows));
         File.WriteAllText(file, "Date;Normal\n2026-01-10;invalid\n");
-        Assert.Contains("2", Assert.Throws<InvalidDataException>(() => LibEpplus.ReadCsvFile(file, new EnergyType(), new Meter())).Message);
+        Assert.Contains("2", Assert.Throws<InvalidDataException>(() => ImportFileReader.Read(file, greenChoice, new EnergyType(), new Meter())).Message);
     }
 
     [Theory]
@@ -227,7 +230,7 @@ public class MeterReadingImportTests : IDisposable
         var content = string.Join(newline, lines);
         if (hasHeader) content = "OpnameDatum;StandNormaal;StandDal;TerugleveringNormaal;TerugleveringDal" + newline + content;
         File.WriteAllText(file, content);
-        var source = LibEpplus.ReadCsvFile(file, new EnergyType { Id = 1 }, new Meter { Id = 1 });
+        var source = ImportFileReader.Read(file, greenChoice, new EnergyType { Id = 1 }, new Meter { Id = 1 });
         Assert.Equal(7, source.Count);
         Assert.Equal(new DateTime(2026, 11, 18), source[0].RegistrationDate);
         Assert.Equal(6158m, source[0].RateNormal);
@@ -244,11 +247,253 @@ public class MeterReadingImportTests : IDisposable
     }
 
     [Fact]
+    public async Task EnecoImportsCumulativeRegistersAndSkipsRowsWithoutReadings()
+    {
+        var file = Path.Combine(_directory, "eneco.xlsx");
+        OfficeOpenXml.ExcelPackage.License.SetNonCommercialPersonal("Albert634515");
+        using (var workbook = new OfficeOpenXml.ExcelPackage())
+        {
+            var sheet = workbook.Workbook.Worksheets.Add("Standen per dag");
+            sheet.Cells[1, 2].Value = "Stroom [kWh]";
+            sheet.Cells["A2"].LoadFromArrays(new object[][]
+            {
+                ["Datum", "Meterstand laagtarief (El 1)", "Meterstand hoogtarief (El 2)", "Verbruik laag tarief",
+                 "Verbruik hoog tarief", "Geschat?", "Meterstand laagtarief (El 3)", "Meterstand hoogtarief (El 4)",
+                 "Teruglevering laag tarief", "Teruglevering hoog tarief", "Geschat?"],
+                [day.ToOADate(), 100.5, 200, 1, 2, "N", 0, 40, 4, 5, "N"],
+                [day.AddDays(1).ToOADate(), 0, 0, 102, 203, "N", 0, 0, 0, 45, "N"],
+                [day.AddDays(2).ToOADate(), 103, 210, 1, 7, "N", 0, 45, 0, 0, "N"]
+            });
+            workbook.SaveAs(new FileInfo(file));
+        }
+
+        var energyType = new EnergyType { Id = 1, UnitId = "kWh" };
+        var source = ImportFileReader.Read(file, eneco, energyType, new Meter { Id = 1 });
+        var preview = await prepare(source.ToArray());
+        Assert.Equal(new[] { "3", "5" }, preview.Rows.Select(item => item.SourceRows));
+        Assert.Equal(2, await importer.SaveAsync(preview));
+
+        using var verify = new EnergyUseContext(database);
+        var readings = verify.MeterReadings.OrderBy(item => item.RegistrationDate).ToArray();
+        Assert.Equal(new[] { day, day.AddDays(2) }, readings.Select(item => item.RegistrationDate));
+        Assert.Equal((200m, 100.5m, 40m, 0m), (readings[0].RateNormal, readings[0].RateLow,
+            readings[0].ReturnDeliveryNormal, readings[0].ReturnDeliveryLow));
+        Assert.Equal((210m, 103m, 45m, 0m), (readings[1].RateNormal, readings[1].RateLow,
+            readings[1].ReturnDeliveryNormal, readings[1].ReturnDeliveryLow));
+        Assert.Throws<InvalidDataException>(() => ImportFileReader.Read(file, greenChoice, energyType, null));
+    }
+
+    [Fact]
+    public void CustomImportFormatCanBeAddedEditedAndUsedAfterReload()
+    {
+        var store = new ImportDefinitionStore(database);
+        Assert.Equal(new[] { "GreenChoice", "Eneco" }, store.Load().Select(definition => definition.Name));
+        var draft = new ImportDefinitionDraft(null)
+        {
+            Name = "Gas meter",
+            FileType = ImportFileType.TXT,
+            Separator = ImportSeparator.Tab,
+            RowsBeforeData = "2",
+            DateColumn = "C",
+            RateNormalColumn = "1"
+        };
+        var added = draft.Build();
+        store.Save(added);
+        var meter = new Meter { Id = 17 };
+        var energyType = new EnergyType { Id = 2, UnitId = "m3" };
+        var textFile = Path.Combine(_directory, "custom.txt");
+        File.WriteAllText(textFile, "Report\r\nReading\tDescription\tRecorded\r\n125\tGas\t2026-01-10\r\n");
+        var saved = new ImportDefinitionStore(database).Load().Single(definition => definition.Id == added.Id);
+        var fromText = Assert.Single(ImportFileReader.Read(textFile, saved, energyType, meter));
+        Assert.Equal((day, 125m, 0m), (fromText.RegistrationDate, fromText.RateNormal, fromText.RateLow));
+        Assert.Equal(3, Assert.IsType<CsvMeterReading>(fromText).SourceRow);
+
+        var edit = new ImportDefinitionDraft(saved)
+        {
+            Name = "Gas export",
+            FileType = ImportFileType.XLSX,
+            Worksheet = "Gas readings",
+            RowsBeforeData = "0",
+            DateColumn = "A",
+            RateNormalColumn = "D"
+        };
+        store.Save(edit.Build());
+        var updated = new ImportDefinitionStore(database).Load().Single(definition => definition.Id == added.Id);
+        Assert.Equal("Gas export", updated.Name);
+        Assert.Equal(saved.LastFileSetting(meter.Id), updated.LastFileSetting(meter.Id));
+        Assert.Throws<InvalidDataException>(() => ImportFileReader.Read(textFile, updated, energyType, meter));
+
+        var excelFile = Path.Combine(_directory, "custom.xlsx");
+        OfficeOpenXml.ExcelPackage.License.SetNonCommercialPersonal("Albert634515");
+        using (var workbook = new OfficeOpenXml.ExcelPackage())
+        {
+            workbook.Workbook.Worksheets.Add("Summary");
+            var sheet = workbook.Workbook.Worksheets.Add("Gas readings");
+            sheet.Cells[1, 1].Value = day.ToOADate();
+            sheet.Cells[1, 4].Value = 134.75;
+            workbook.SaveAs(new FileInfo(excelFile));
+        }
+        var fromExcel = Assert.Single(ImportFileReader.Read(excelFile, updated, energyType, meter));
+        Assert.Equal((day, 134.75m, 0m), (fromExcel.RegistrationDate, fromExcel.RateNormal, fromExcel.RateLow));
+    }
+
+    [Fact]
+    public void SeededFormatsAndOriginalSettingsCanBeReadWithoutRewritingHistory()
+    {
+        var savedGreenChoice = new ImportDefinition("GreenChoice", "Edited CSV", ImportFileType.CSV, new(3, 1));
+        var custom = new ImportDefinition("custom", "My import", ImportFileType.TXT, new(2, 1));
+        var file = Path.Combine(_directory, "edited-columns.csv");
+        using (var context = new EnergyUseContext(database))
+        {
+            var seeded = context.Settings.Single(setting => setting.Key == "ImportDefinitionsV3");
+            Assert.Contains("GreenChoice", seeded.KeyValue);
+            Assert.Contains("Eneco", seeded.KeyValue);
+            context.Settings.Remove(seeded);
+            context.Settings.Add(new Setting { Key = "ImportDefinitions",
+                KeyValue = System.Text.Json.JsonSerializer.Serialize(new[] { savedGreenChoice, custom }) });
+            context.Settings.Add(new Setting { Key = "1LastImportFile", KeyValue = file });
+            context.Settings.Single(setting => setting.Key == ImportDefinitionStore.SelectionSetting).KeyValue = custom.Id;
+            context.SaveChanges();
+        }
+
+        var store = new ImportDefinitionStore(database);
+        Assert.Equal(custom, store.GetActive());
+        var renamed = greenChoice;
+        Assert.True(renamed.IsBuiltIn);
+        Assert.Equal(savedGreenChoice.Columns, renamed.Columns);
+        Assert.Equal(savedGreenChoice.Name, renamed.Name);
+        store.SetActive(renamed.Id);
+
+        File.WriteAllText(file, "125;ignored;2026-01-10");
+        var active = new ImportDefinitionStore(database).GetActive();
+        var lastFile = new LibSettings(database).GetLastUsedImportFile(active, 1);
+        Assert.Equal(file, lastFile);
+        var reading = Assert.Single(ImportFileReader.Read(lastFile, active, new EnergyType(), null));
+        Assert.Equal((day, 125m), (reading.RegistrationDate, reading.RateNormal));
+        Assert.Equal(renamed.Id, active.Id);
+        using var verify = new EnergyUseContext(database);
+        Assert.DoesNotContain(verify.Settings, setting => setting.Key == "ImportDefinitionsV3");
+        Assert.Contains("Edited CSV", verify.Settings.Single(setting => setting.Key == "ImportDefinitions").KeyValue);
+        Assert.Equal(file, verify.Settings.Single(setting => setting.Key == "1LastImportFile").KeyValue);
+    }
+
+    [Fact]
+    public void LastUsedFilePrefersDefinitionSpecificPathsAndReadsLegacyPathsInPlace()
+    {
+        var store = new ImportDefinitionStore(database);
+        var renamed = greenChoice with { Name = "Renamed GreenChoice" };
+        store.Save(renamed);
+        store.SetActive(eneco.Id);
+        var otherFormatKey = eneco.LastFileSetting(1);
+        using (var context = new EnergyUseContext(database))
+        {
+            context.Settings.Single(setting => setting.Key == "ImportDefinitionsV3").Key = "ImportDefinitionsV2";
+            context.Settings.AddRange(
+                new Setting { Key = "1LastImportFile", KeyValue = "meter-1.csv" },
+                new Setting { Key = "2LastImportFile", KeyValue = "meter-2.csv" },
+                new Setting { Key = "LastImportFile", KeyValue = "without-meter.csv" },
+                new Setting { Key = "3LastImportFile", KeyValue = "old-meter-3.csv" },
+                new Setting { Key = renamed.LastFileSetting(3), KeyValue = "new-meter-3.csv" },
+                new Setting { Key = "4LastImportFile", KeyValue = "meter-4.csv" },
+                new Setting { Key = renamed.LastFileSetting(4), KeyValue = "" },
+                new Setting { Key = otherFormatKey, KeyValue = "meter-1.xlsx" });
+            context.SaveChanges();
+        }
+
+        Assert.Equal("Eneco", store.GetActive().Id);
+        Assert.Equal(renamed, greenChoice);
+        var settings = new LibSettings(database);
+        Assert.Equal("meter-1.csv", settings.GetLastUsedImportFile(renamed, 1));
+        Assert.Equal("meter-2.csv", settings.GetLastUsedImportFile(renamed, 2));
+        Assert.Equal("without-meter.csv", settings.GetLastUsedImportFile(renamed, null));
+        Assert.Equal("new-meter-3.csv", settings.GetLastUsedImportFile(renamed, 3));
+        Assert.Equal("meter-4.csv", settings.GetLastUsedImportFile(renamed, 4));
+        Assert.Equal("meter-1.xlsx", settings.GetLastUsedImportFile(eneco, 1));
+        Assert.Empty(settings.GetLastUsedImportFile(eneco, 2));
+        Assert.Equal("old-meter-3.csv", settings.GetLastUsedImportFile("3LastImportFile"));
+        Assert.Equal("meter-1.csv", settings.GetLastUsedImportFile("1LastImportFile"));
+        Assert.Empty(settings.GetLastUsedImportFile(renamed.LastFileSetting(1)));
+        using var verify = new EnergyUseContext(database);
+        Assert.DoesNotContain(verify.Settings, setting => setting.Key == "ImportDefinitionsV3");
+    }
+
+    [Fact]
+    public void DatabaseWithoutImportDefinitionsGetsTheSeedDefaultsAndKeepsItsLastFile()
+    {
+        using (var context = new EnergyUseContext(database))
+        {
+            context.Settings.Remove(context.Settings.Single(setting => setting.Key == "ImportDefinitionsV3"));
+            context.Settings.Add(new Setting { Key = "1LastImportFile", KeyValue = "meter-1.csv" });
+            context.SaveChanges();
+        }
+
+        var active = new ImportDefinitionStore(database).GetActive();
+        Assert.Equal("GreenChoice", active.Id);
+        Assert.Equal("meter-1.csv", new LibSettings(database).GetLastUsedImportFile(active, 1));
+        using var verify = new EnergyUseContext(database);
+        Assert.Contains("GreenChoice", verify.Settings.Single(setting => setting.Key == "ImportDefinitionsV3").KeyValue);
+        Assert.DoesNotContain(verify.Settings, setting => setting.Key == active.LastFileSetting(1));
+    }
+
+    [Fact]
+    public void PresetEditsKeepTheirIdentityAndValidationPreservesTheSavedDefinition()
+    {
+        var store = new ImportDefinitionStore(database);
+        var draft = new ImportDefinitionDraft(greenChoice) { Name = "My CSV", RateNormalColumn = "F" };
+        store.Save(draft.Build());
+        var renamed = store.Load().Single(definition => definition.Id == greenChoice.Id);
+        Assert.Equal("My CSV", renamed.Name);
+        Assert.Equal(6, renamed.Columns.RateNormal);
+        Assert.Equal(greenChoice.LastFileSetting(1), renamed.LastFileSetting(1));
+
+        draft.Name = "eneco";
+        Assert.Throws<ArgumentException>(() => store.Save(draft.Build()));
+        draft.Name = "My CSV";
+        draft.RateNormalColumn = "A";
+        Assert.Throws<ArgumentException>(() => store.Save(draft.Build()));
+        Assert.Throws<InvalidOperationException>(() => store.Remove(renamed.Id));
+        Assert.Throws<InvalidOperationException>(() => store.Remove(eneco.Id));
+        Assert.Equal(renamed, store.Load().Single(definition => definition.Id == renamed.Id));
+    }
+
+    [Fact]
+    public void RemovingCustomFormatClearsItsSelectionAndFileHistoryOnly()
+    {
+        var store = new ImportDefinitionStore(database);
+        var removed = new ImportDefinitionDraft(null) { Name = "Remove this format" }.Build();
+        var kept = new ImportDefinitionDraft(null) { Name = "Keep this format" }.Build();
+        store.Save(removed);
+        store.Save(kept);
+        store.SetActive(removed.Id);
+        add(0, 100);
+        var file = Path.Combine(_directory, "readings.csv");
+        File.WriteAllText(file, "2026-01-10;100");
+        using (var context = new EnergyUseContext(database))
+        {
+            context.Settings.AddRange(
+                new Setting { Key = removed.LastFileSetting(1), KeyValue = file },
+                new Setting { Key = removed.LastFileSetting(2), KeyValue = file },
+                new Setting { Key = kept.LastFileSetting(1), KeyValue = file });
+            context.SaveChanges();
+        }
+
+        Assert.Equal(new[] { greenChoice, eneco, kept }, store.Remove(removed.Id));
+        Assert.DoesNotContain(new ImportDefinitionStore(database).Load(), definition => definition.Id == removed.Id);
+        using var verify = new EnergyUseContext(database);
+        Assert.Equal(greenChoice.Id,
+            verify.Settings.Single(setting => setting.Key == ImportDefinitionStore.SelectionSetting).KeyValue);
+        Assert.DoesNotContain(verify.Settings, setting => setting.Key.EndsWith(removed.LastFileSetting(null)));
+        Assert.Equal(file, verify.Settings.Single(setting => setting.Key == kept.LastFileSetting(1)).KeyValue);
+        Assert.True(File.Exists(file));
+        Assert.Equal(100m, Assert.Single(verify.MeterReadings).RateNormal);
+    }
+
+    [Fact]
     public void CsvReportsMalformedFirstDataRowInsteadOfSkippingIt()
     {
         var file = Path.Combine(_directory, "invalid.csv");
         File.WriteAllText(file, "2026-11-18;invalid;5481;6137;2515\n2026-11-17;6141;5477;6137;2515");
-        var error = Assert.Throws<InvalidDataException>(() => LibEpplus.ReadCsvFile(file, new EnergyType(), new Meter()));
+        var error = Assert.Throws<InvalidDataException>(() => ImportFileReader.Read(file, greenChoice, new EnergyType(), new Meter()));
         Assert.Contains("source row 1:", error.Message);
     }
 
@@ -278,11 +523,11 @@ public class MeterReadingImportTests : IDisposable
         {
             System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("nl-NL");
             File.WriteAllText(file, "Date;Normal;Low;ReturnNormal;ReturnLow\r\n2026-01-10;123,45;6,7;8,9;0\r\n");
-            var reading = Assert.Single(LibEpplus.ReadCsvFile(file, new EnergyType(), new Meter()));
+            var reading = Assert.Single(ImportFileReader.Read(file, greenChoice, new EnergyType(), new Meter()));
             Assert.Equal(123.45m, reading.RateNormal);
             Assert.Equal(6.7m, reading.RateLow);
             File.WriteAllText(file, "");
-            Assert.Empty(LibEpplus.ReadCsvFile(file, new EnergyType(), new Meter()));
+            Assert.Empty(ImportFileReader.Read(file, greenChoice, new EnergyType(), new Meter()));
         }
         finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
     }

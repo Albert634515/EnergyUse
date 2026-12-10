@@ -1,5 +1,6 @@
 ﻿using EnergyUse.Core.Interfaces;
 using EnergyUse.Core.Manager;
+using EnergyUse.Core.Import;
 using System.Globalization;
 using WpfUI.Managers;
 
@@ -12,7 +13,7 @@ public class SettingsService : ISettingsService
     public string? Get(string key) => Lib.GetSetting(key)?.KeyValue;
     public void Save(string key, string value) => Lib.SaveSetting(key, value);
 
-    public string? GetLastUsedImportFile(string key) => Lib.GetLastUsedImportFile(key);
+    public string? GetLastUsedImportFile(ImportDefinition definition, long? meterId) => Lib.GetLastUsedImportFile(definition, meterId);
     public void SaveLastUsedImportFile(string key, string file) => Lib.SetLastUsedImportFile(file, key);
 
     public DateTime GetDate(string key, DateTime defaultValue)

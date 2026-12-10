@@ -93,7 +93,7 @@ public class PaymentsViewModel : ViewModelBase
 
     private async void setPeriods()
     {
-        var list = await _controller.UnitOfWork.PreDefinedPeriodRepo.GetAll();
+        var list = await _controller.UnitOfWork.PreDefinedPeriodRepo.GetAllWithDatesNewestFirst();
         PreDefinedPeriods.Clear();
         foreach (var p in list)
             PreDefinedPeriods.Add(p);

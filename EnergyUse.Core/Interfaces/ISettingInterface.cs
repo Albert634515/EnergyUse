@@ -5,7 +5,7 @@
         string? Get(string key);
         void Save(string key, string value);
 
-        string? GetLastUsedImportFile(string key);
+        string? GetLastUsedImportFile(Import.ImportDefinition definition, long? meterId);
         void SaveLastUsedImportFile(string key, string file);
 
         DateTime GetDate(string key, DateTime defaultValue);

@@ -1,0 +1,115 @@
+﻿<Window x:Class="WpfUI.Views.Windows.ImportDefinitionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Import formats" Width="560" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <StackPanel Margin="20">
+        <ToolBar Margin="0,0,0,12">
+            <Button Click="AddDefinition">
+                <DockPanel>
+                    <Image Width="20" Height="20" Source="/WpfUI;component/Resources/plus-sign_24x24.png"/>
+                    <TextBlock Text="Add" Margin="5,0,0,0"/>
+                </DockPanel>
+            </Button>
+            <Button Click="SaveDefinition">
+                <DockPanel>
+                    <Image Width="20" Height="20" Source="/WpfUI;component/Resources/save_24x24.png"/>
+                    <TextBlock Text="Save" Margin="5,0,0,0"/>
+                </DockPanel>
+            </Button>
+            <Button x:Name="DeleteButton" Click="DeleteDefinition">
+                <DockPanel>
+                    <Image Width="20" Height="20" Source="/WpfUI;component/Resources/delete_24x24.png"/>
+                    <TextBlock Text="Delete" Margin="5,0,0,0"/>
+                </DockPanel>
+            </Button>
+            <Separator/>
+            <Button x:Name="ActivateButton" Click="ActivateDefinition">
+                <DockPanel>
+                    <Image Width="20" Height="20" Source="/WpfUI;component/Resources/tick-mark_24x24.png"/>
+                    <TextBlock Text="Set as current" Margin="5,0,0,0"/>
+                </DockPanel>
+            </Button>
+        </ToolBar>
+        <Label Content="_Definition" Target="{Binding ElementName=DefinitionSelector}"/>
+        <ComboBox x:Name="DefinitionSelector" DisplayMemberPath="Name" SelectionChanged="DefinitionChanged"/>
+        <TextBlock x:Name="CurrentFormat" Margin="0,6,0,10"/>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="180"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid.Resources>
+                <Style TargetType="TextBox">
+                    <Setter Property="Margin" Value="0,3"/>
+                </Style>
+                <Style TargetType="ComboBox">
+                    <Setter Property="Margin" Value="0,3"/>
+                </Style>
+            </Grid.Resources>
+            <Label Content="_Name" Target="{Binding ElementName=NameField}"/>
+            <TextBox x:Name="NameField" Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"/>
+            <Label Grid.Row="1" Content="_File type" Target="{Binding ElementName=FileTypeField}"/>
+            <ComboBox x:Name="FileTypeField" Grid.Row="1" Grid.Column="1" SelectedItem="{Binding FileType, Mode=TwoWay}"/>
+            <Label Grid.Row="2" Content="_Separator (CSV/TXT)" Target="{Binding ElementName=SeparatorField}"/>
+            <ComboBox x:Name="SeparatorField" Grid.Row="2" Grid.Column="1" SelectedItem="{Binding Separator, Mode=TwoWay}"/>
+            <Label Grid.Row="3" Content="_Worksheet (XLSX)" Target="{Binding ElementName=WorksheetField}"/>
+            <TextBox x:Name="WorksheetField" Grid.Row="3" Grid.Column="1"
+                     ToolTip="Leave blank to use the first worksheet."
+                     Text="{Binding Worksheet, UpdateSourceTrigger=PropertyChanged}"/>
+            <Label Grid.Row="4" Content="Ro_ws before data" Target="{Binding ElementName=RowCountField}"/>
+            <TextBox x:Name="RowCountField" Grid.Row="4" Grid.Column="1"
+                     Text="{Binding RowsBeforeData, UpdateSourceTrigger=PropertyChanged}"/>
+        </Grid>
+        <GroupBox Header="Columns" Margin="0,12,0,8" Padding="8">
+            <StackPanel>
+                <TextBlock Text="Use a column letter (A, B, …) or number (1, 2, …). Date and normal reading are required."
+                           TextWrapping="Wrap" Margin="0,0,0,6"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="80"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid.Resources>
+                        <Style TargetType="TextBox">
+                            <Setter Property="Margin" Value="0,3"/>
+                        </Style>
+                    </Grid.Resources>
+                    <Label Content="_Date" Target="{Binding ElementName=DateField}"/>
+                    <TextBox x:Name="DateField" Grid.Column="1" Text="{Binding DateColumn, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Label Grid.Row="1" Content="N_ormal reading" Target="{Binding ElementName=NormalField}"/>
+                    <TextBox x:Name="NormalField" Grid.Row="1" Grid.Column="1"
+                             Text="{Binding RateNormalColumn, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Label Grid.Row="2" Content="_Low reading" Target="{Binding ElementName=LowField}"/>
+                    <TextBox x:Name="LowField" Grid.Row="2" Grid.Column="1"
+                             Text="{Binding RateLowColumn, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Label Grid.Row="3" Content="_Return normal" Target="{Binding ElementName=ReturnNormalField}"/>
+                    <TextBox x:Name="ReturnNormalField" Grid.Row="3" Grid.Column="1"
+                             Text="{Binding ReturnNormalColumn, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Label Grid.Row="4" Content="Re_turn low" Target="{Binding ElementName=ReturnLowField}"/>
+                    <TextBox x:Name="ReturnLowField" Grid.Row="4" Grid.Column="1"
+                             Text="{Binding ReturnLowColumn, UpdateSourceTrigger=PropertyChanged}"/>
+                </Grid>
+                <TextBlock Text="Unmapped optional readings are imported as zero." TextWrapping="Wrap" Margin="0,6,0,0"/>
+            </StackPanel>
+        </GroupBox>
+        <CheckBox Content="Skip rows with all readings equal to zero" IsChecked="{Binding SkipZeroReadings}"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Content="Close" IsCancel="True" MinWidth="84" Padding="10,4"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

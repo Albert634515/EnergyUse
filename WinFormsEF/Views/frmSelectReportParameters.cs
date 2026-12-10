@@ -70,7 +70,7 @@ public partial class frmSelectReportParameters : Form
 
     private void setPreSelectePeriods()
     {
-        _preDefinedPeriods = _controller.UnitOfWork.PreDefinedPeriodRepo.GetAll().GetAwaiter().GetResult().ToList();
+        _preDefinedPeriods = _controller.GetPredefinedPeriodsAsync().GetAwaiter().GetResult();
 
         preSelectedPeriodComboBox.DataSource = _preDefinedPeriods;
         preSelectedPeriodComboBox.DisplayMember = "Description";

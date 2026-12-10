@@ -12,6 +12,7 @@ public class ImportControlViewModel : ViewModelBase
     private readonly ISettingsService _settings;
     private readonly IDialogService _dialog;
     private readonly IImportService _importService;
+    private readonly ImportDefinitionStore _definitionStore;
     private int _version;
     private ImportPreview? _preview;
     private bool _busy;
@@ -22,6 +23,8 @@ public class ImportControlViewModel : ViewModelBase
         _settings = settings;
         _dialog = dialog;
         _importService = importService;
+        _definitionStore = new ImportDefinitionStore(Config.GetDbFileName());
+        _selectedDefinition = _definitionStore.GetActive();
         ImportCommand = new RelayCommand(async _ => await prepareAsync(), _ => !_busy);
         RecalculateCommand = ImportCommand;
         SaveCommand = new RelayCommand(async _ => await saveAsync(), _ => !_busy && _preview is { IsSaved: false } && _preview.UnresolvedCount == 0 && _preview.SelectedCount > 0);
@@ -34,13 +37,28 @@ public class ImportControlViewModel : ViewModelBase
     public ObservableCollection<MeterReading> MeterReadings { get; } = new();
     public ObservableCollection<Meter> Meters { get; } = new();
     public ObservableCollection<ImportPreviewRow> OverviewRows { get; } = new();
-    public string ImportSummary => _preview?.Summary ?? "Load a CSV file to review new, changed and conflicting readings.";
+    public string ImportSummary => _preview?.Summary ?? $"Load a {SelectedDefinition.Extension} file to review meter readings.";
+    public string ActiveFormat => $"Import format: {SelectedDefinition.Name}";
+    public bool CanChangeDefinition => !_busy;
     public string ImportHelp => _busy ? "Working…" : _preview?.IsSaved == true ? "Import saved." :
         "Stored and imported readings for this address and energy type. Green: new · yellow: changed · red: conflict. Choose a source row or Skip for each import conflict before saving.";
     public ICommand ImportCommand { get; }
     public ICommand RecalculateCommand { get; }
     public ICommand SaveCommand { get; }
     public ICommand BrowseFileCommand { get; }
+    private ImportDefinition _selectedDefinition;
+    private ImportDefinition SelectedDefinition => _selectedDefinition;
+
+    public void ReloadImportDefinition()
+    {
+        var active = _definitionStore.GetActive();
+        var previousFile = active.Id == SelectedDefinition.Id ? ImportFile : "";
+        if (!SetProperty(ref _selectedDefinition, active, nameof(ActiveFormat))) return;
+        invalidatePreview();
+        loadLastFile();
+        if (SelectedDefinition.AcceptsExtension(Path.GetExtension(previousFile)))
+            ImportFile = previousFile;
+    }
 
     private Meter? _selectedMeter;
     public Meter? SelectedMeter
@@ -51,7 +69,7 @@ public class ImportControlViewModel : ViewModelBase
             if (!SetProperty(ref _selectedMeter, value)) return;
             invalidatePreview();
             _settings.Save("LastSelectedMeter", value?.Id.ToString() ?? "");
-            ImportFile = _settings.GetLastUsedImportFile(getKey()) ?? "";
+            loadLastFile();
             _ = loadStoredAsync();
         }
     }
@@ -102,7 +120,6 @@ public class ImportControlViewModel : ViewModelBase
 
     private async Task loadStoredAsync()
     {
-        var version = _version;
         var address = CurrentAddress;
         var energyType = CurrentEnergyType;
         if (address == null || energyType == null) return;
@@ -110,7 +127,7 @@ public class ImportControlViewModel : ViewModelBase
         {
             using var work = new EnergyUse.Core.UnitOfWork.Import(Config.GetDbFileName());
             var readings = await work.MeterReadingRepo.SelectByEnergyIdAndAddressId(energyType.Id, address.Id);
-            if (version != _version) return;
+            if (address != CurrentAddress || energyType != CurrentEnergyType) return;
             MeterReadings.Clear();
             foreach (var reading in readings.OrderByDescending(row => row.RegistrationDate)) MeterReadings.Add(reading);
             rebuildOverview();
@@ -139,6 +156,7 @@ public class ImportControlViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(ImportSummary));
         OnPropertyChanged(nameof(ImportHelp));
+        OnPropertyChanged(nameof(CanChangeDefinition));
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -150,7 +168,7 @@ public class ImportControlViewModel : ViewModelBase
         invalidatePreview();
         if (CurrentAddress == null || CurrentEnergyType == null || SelectedMeter == null || !File.Exists(ImportFile))
         {
-            _dialog.Show("Select an existing CSV file, address, energy type and meter.", "Import");
+            _dialog.Show("Select an existing import file, address, energy type and meter.", "Import");
             return;
         }
         var version = _version;
@@ -158,7 +176,7 @@ public class ImportControlViewModel : ViewModelBase
         notifyPreview();
         try
         {
-            var preview = await _importService.ImportAsync(ImportFile, CurrentAddress, CurrentEnergyType, SelectedMeter);
+            var preview = await _importService.ImportAsync(ImportFile, CurrentAddress, CurrentEnergyType, SelectedMeter, SelectedDefinition);
             if (version != _version) return;
             _preview = preview;
             foreach (var row in preview.Rows)
@@ -192,12 +210,18 @@ public class ImportControlViewModel : ViewModelBase
 
     private void browseFile()
     {
-        var file = _dialog.OpenFile("CSV files (*.csv)|*.csv", "Select import file");
+        var file = _dialog.OpenFile(SelectedDefinition.FileFilter, "Select import file");
         if (file == null) return;
         ImportFile = file;
         _settings.SaveLastUsedImportFile(getKey(), file);
         SetData();
     }
 
-    private string getKey() => SelectedMeter == null ? "LastImportFile" : $"{SelectedMeter.Id}LastImportFile";
+    private string getKey() => SelectedDefinition.LastFileSetting(SelectedMeter?.Id);
+
+    private void loadLastFile()
+    {
+        var file = _settings.GetLastUsedImportFile(SelectedDefinition, SelectedMeter?.Id) ?? "";
+        ImportFile = SelectedDefinition.AcceptsExtension(Path.GetExtension(file)) ? file : "";
+    }
 }

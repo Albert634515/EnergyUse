@@ -1,5 +1,4 @@
 ﻿using EnergyUse.Core.Import;
-using EnergyUse.Core.Manager;
 using EnergyUse.Models;
 using WpfUI.Managers;
 
@@ -7,10 +6,11 @@ namespace WpfUI.Services;
 
 public class ImportService : IImportService
 {
-    public Task<ImportPreview> ImportAsync(string fileName, Address address, EnergyType energyType, Meter selectedMeter)
+    public Task<ImportPreview> ImportAsync(string fileName, Address address, EnergyType energyType, Meter selectedMeter,
+        ImportDefinition definition)
     {
         var database = Config.GetDbFileName();
-        var source = LibEpplus.ReadCsvFile(fileName, energyType, selectedMeter);
+        var source = ImportFileReader.Read(fileName, definition, energyType, selectedMeter);
         return new MeterReadingImport(database).PrepareAsync(source, address.Id, energyType.Id);
     }
 

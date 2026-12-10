@@ -170,7 +170,7 @@ public class SettlementReportViewModel : ViewModelBase
         OnPropertyChanged(nameof(AddressList));
 
         // Eerst predefined periods laden
-        PredefinedPeriods = (await _controller.UnitOfWork.PreDefinedPeriodRepo.GetAll()).ToList();
+        PredefinedPeriods = await _controller.GetPredefinedPeriodsAsync();
         OnPropertyChanged(nameof(PredefinedPeriods));
 
         // Dan report types

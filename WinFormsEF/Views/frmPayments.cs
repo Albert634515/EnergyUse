@@ -43,9 +43,12 @@ public partial class frmPayments : Form
 
     private void setPreSelectePeriods()
     {
-        var PreDefinedPeriods = _controller.UnitOfWork.PreDefinedPeriodRepo.GetAll().GetAwaiter().GetResult().ToList();
+        var periods = _controller.UnitOfWork.PreDefinedPeriodRepo
+            .GetAllWithDatesNewestFirst()
+            .GetAwaiter()
+            .GetResult();
 
-        CboPreSelectedPeriods.DataSource = PreDefinedPeriods;
+        CboPreSelectedPeriods.DataSource = periods;
         CboPreSelectedPeriods.DisplayMember = "Description";
         CboPreSelectedPeriods.ValueMember = "Id";
         CboPreSelectedPeriods.SelectedIndex = -1;

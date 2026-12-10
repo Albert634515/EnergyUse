@@ -12,6 +12,17 @@ public class RepoPreDefinedPeriod : RepoGeneral<Models.PreDefinedPeriod>
         _context = dbContext;
     }
 
+    public async Task<List<Models.PreDefinedPeriod>> GetAllWithDatesNewestFirst(CancellationToken cancellationToken = default)
+    {
+        var periods = await GetAllWithDates(cancellationToken).ConfigureAwait(false);
+
+        return periods
+            .OrderByDescending(period => period.EndDate)
+            .ThenByDescending(period => period.StartDate)
+            .ThenByDescending(period => period.Id)
+            .ToList();
+    }
+
     public async Task<IEnumerable<Models.PreDefinedPeriod>> GetAllWithDates(CancellationToken cancellationToken = default)
     {
         return await _context.PreDefinedPeriods

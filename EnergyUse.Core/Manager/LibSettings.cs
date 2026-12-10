@@ -1,6 +1,7 @@
 ﻿using System.Drawing;
 using EnergyUse.Common.Enums;
 using EnergyUse.Core.Context;
+using EnergyUse.Core.Import;
 
 namespace EnergyUse.Core.Manager;
 
@@ -31,6 +32,14 @@ public class LibSettings
             lastUsedImportFile = GetSettingValue(fileKey);
 
         return lastUsedImportFile;
+    }
+
+    public string GetLastUsedImportFile(ImportDefinition definition, long? meterId)
+    {
+        var savedFile = GetLastUsedImportFile(definition.LastFileSetting(meterId));
+        if (string.IsNullOrWhiteSpace(savedFile) && definition.Id == EnergyUseDBInitializer.DefaultImportDefinitionId)
+            return GetLastUsedImportFile($"{meterId}LastImportFile");
+        return savedFile;
     }
 
     public string GetLastImportDirectory()

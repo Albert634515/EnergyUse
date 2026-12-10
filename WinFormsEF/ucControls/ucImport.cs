@@ -13,6 +13,9 @@ public partial class ucImport : UserControl
     private bool _busy;
     private int _version;
     private bool _isFillingMeters;
+    private readonly ImportDefinitionStore _definitionStore;
+    private readonly ToolStripLabel _activeFormat = new();
+    private ImportDefinition _activeDefinition;
 
     public ucImport(Address address, EnergyType energyType)
     {
@@ -21,6 +24,12 @@ public partial class ucImport : UserControl
         DgImportRows.ReadOnly = true;
         DgImportRows.AllowUserToAddRows = false;
         TsbRecalculate.Text = "Reload preview";
+        _definitionStore = new ImportDefinitionStore(Managers.Config.GetDbFileName());
+        _activeDefinition = _definitionStore.GetActive();
+        _activeFormat.Text = _activeDefinition.Name;
+        ToolStrip1.Items.Add(new ToolStripSeparator());
+        ToolStrip1.Items.Add(new ToolStripButton("Import formats…", WinFormsUI.Properties.Resources.settings, (_, _) => openImportFormats()));
+        ToolStrip1.Items.Add(_activeFormat);
         TxtImportFile.TextChanged += (_, _) => { _version++; _preview = null; };
         ResetSelection(address, energyType);
     }
@@ -52,11 +61,27 @@ public partial class ucImport : UserControl
     private async void cmdSelectImportFile_Click(object sender, EventArgs e)
     {
         if (_busy) return;
-        using var dialog = new OpenFileDialog { Filter = "CSV files (*.csv)|*.csv", CheckFileExists = true };
+        using var dialog = new OpenFileDialog { Filter = _activeDefinition.FileFilter, CheckFileExists = true };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         TxtImportFile.Text = dialog.FileName;
         new LibSettings(Managers.Config.GetDbFileName()).SetLastUsedImportFile(dialog.FileName, getKey());
         await prepareAsync();
+    }
+
+    private void openImportFormats()
+    {
+        using var editor = new ImportDefinitionForm(_definitionStore);
+        editor.ShowDialog(this);
+        var active = _definitionStore.GetActive();
+        if (active == _activeDefinition) return;
+        var previousFile = active.Id == _activeDefinition.Id ? TxtImportFile.Text : "";
+        _activeDefinition = active;
+        _activeFormat.Text = active.Name;
+        _version++;
+        _preview = null;
+        loadLastFile(new LibSettings(Managers.Config.GetDbFileName()));
+        if (active.AcceptsExtension(Path.GetExtension(previousFile)))
+            TxtImportFile.Text = previousFile;
     }
 
     private async void CboMeters_SelectionChangeCommitted(object sender, EventArgs e)
@@ -64,7 +89,7 @@ public partial class ucImport : UserControl
         if (_isFillingMeters || _busy) return;
         _version++;
         _preview = null;
-        TxtImportFile.Text = new LibSettings(Managers.Config.GetDbFileName()).GetLastUsedImportFile(getKey()) ?? "";
+        loadLastFile(new LibSettings(Managers.Config.GetDbFileName()));
         await loadStoredAsync();
     }
 
@@ -78,7 +103,7 @@ public partial class ucImport : UserControl
         _preview = null;
         if (CurrentAddress == null || CurrentEnergyType == null || CboMeters.SelectedItem is not Meter meter || !File.Exists(TxtImportFile.Text))
         {
-            MessageBox.Show(this, "Select an existing CSV file, address, energy type and meter.", "Import");
+            MessageBox.Show(this, "Select an existing import file, address, energy type and meter.", "Import");
             return;
         }
         var version = _version;
@@ -86,7 +111,7 @@ public partial class ucImport : UserControl
         setBusy(true);
         try
         {
-            var source = LibEpplus.ReadCsvFile(TxtImportFile.Text, CurrentEnergyType, meter);
+            var source = ImportFileReader.Read(TxtImportFile.Text, _activeDefinition, CurrentEnergyType, meter);
             var preview = await new MeterReadingImport(Managers.Config.GetDbFileName()).PrepareAsync(source, CurrentAddress.Id, CurrentEnergyType.Id);
             if (version != _version) return;
             _preview = preview;
@@ -108,13 +133,13 @@ public partial class ucImport : UserControl
 
     private async Task loadStoredAsync()
     {
-        var version = _version;
         if (CboMeters.SelectedItem is not Meter meter) return;
         try
         {
             using var work = new EnergyUse.Core.UnitOfWork.Import(Managers.Config.GetDbFileName());
             var rows = await work.MeterReadingRepo.SelectByMeterId(meter.Id);
-            if (version != _version) return;
+            if (CboMeters.SelectedItem is not Meter currentMeter || currentMeter.Id != meter.Id ||
+                currentMeter.AddressId != meter.AddressId || currentMeter.EnergyTypeId != meter.EnergyTypeId) return;
             bsMeterReading.DataSource = rows.OrderByDescending(row => row.RegistrationDate).ToList();
             bsMeterReading.ResetBindings(false);
         }
@@ -128,22 +153,27 @@ public partial class ucImport : UserControl
         _version++;
         _preview = null;
         TxtImportFile.Text = "";
-        var version = _version;
         try
         {
             using var work = new EnergyUse.Core.UnitOfWork.Import(Managers.Config.GetDbFileName());
             var meters = (await work.MeterRepo.SelectByAddressAndEnergyType(address.Id, energyType.Id)).ToList();
-            if (version != _version) return;
+            if (address != CurrentAddress || energyType != CurrentEnergyType) return;
             _isFillingMeters = true;
             bsMeter.DataSource = meters;
             CboMeters.SelectedItem = meters.FirstOrDefault(m => m.Active) ?? meters.FirstOrDefault();
             _isFillingMeters = false;
-            TxtImportFile.Text = new LibSettings(Managers.Config.GetDbFileName()).GetLastUsedImportFile(getKey()) ?? "";
+            loadLastFile(new LibSettings(Managers.Config.GetDbFileName()));
             await loadStoredAsync();
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Import"); }
         finally { _isFillingMeters = false; }
     }
 
-    private string getKey() => CboMeters.SelectedItem is Meter meter ? $"{meter.Id}LastImportFile" : "LastImportFile";
+    private string getKey() => _activeDefinition.LastFileSetting((CboMeters.SelectedItem as Meter)?.Id);
+
+    private void loadLastFile(LibSettings settings)
+    {
+        var file = settings.GetLastUsedImportFile(_activeDefinition, (CboMeters.SelectedItem as Meter)?.Id);
+        TxtImportFile.Text = _activeDefinition.AcceptsExtension(Path.GetExtension(file)) ? file : "";
+    }
 }

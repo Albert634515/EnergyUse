@@ -23,5 +23,10 @@ public class SelectReportParametersController : BaseController, IController
         base.setSettingsManager();
     }
 
+    public Task<List<Models.PreDefinedPeriod>> GetPredefinedPeriodsAsync()
+    {
+        return UnitOfWork.PreDefinedPeriodRepo.GetAllWithDatesNewestFirst();
+    }
+
     #endregion
 }

@@ -1,6 +1,5 @@
-﻿using System.Globalization;
-using System.Text;
-using EnergyUse.Core.Context;
+﻿using EnergyUse.Core.Context;
+using EnergyUse.Core.Import;
 using OfficeOpenXml;
 
 namespace EnergyUse.Core.Manager;
@@ -9,10 +8,12 @@ public class LibEpplus
 {
 
     private readonly EnergyUseContext _context;
+    private readonly string _dbFileName;
 
     public LibEpplus(string dbFileName)
     {
         _context = new EnergyUseContext(dbFileName);
+        _dbFileName = dbFileName;
     }
 
     public async Task ExportMeterReadings(string exportFileName, Models.EnergyType eneryType, long addressId)
@@ -96,83 +97,7 @@ public class LibEpplus
 
 
     public List<Models.MeterReading> ImportFromCsvFile(string fileName, Models.EnergyType energyType, Models.Meter meter)
-        => ReadCsvFile(fileName, energyType, meter);
-
-    public static List<Models.MeterReading> ReadCsvFile(string fileName, Models.EnergyType energyType, Models.Meter meter)
-    {
-        List<Models.MeterReading> meterReadings = new();
-        Models.MeterReading meterReading;
-
-        //set the formatting options
-        ExcelTextFormat format = new();
-        format.Delimiter = ';';
-        format.Culture = new CultureInfo(Thread.CurrentThread.CurrentCulture.ToString());
-        format.Culture.DateTimeFormat.ShortDatePattern = "yyyy-MM-dd";
-        format.Encoding = new UTF8Encoding();
-        format.EOL = "\n";
-
-        //read the CSV file from disk
-        if (File.Exists(fileName))
-        {
-            ExcelPackage.License.SetNonCommercialPersonal("Albert634515");
-
-            //create a new Excel package
-            using (ExcelPackage excelPackage = new ExcelPackage())
-            {
-                //create a WorkSheet
-                ExcelWorksheet worksheet = excelPackage.Workbook.Worksheets.Add("Sheet 1");
-
-                //load the CSV data into cell A1
-                var csv = File.ReadAllText(fileName, Encoding.UTF8).Replace("\r\n", "\n").Replace('\r', '\n');
-                worksheet.Cells["A1"].LoadFromText(csv, format);
-
-                if (worksheet.Dimension == null)
-                    return meterReadings;
-                var firstNonEmptyRow = true;
-                for (var rowNum = 1; rowNum <= worksheet.Dimension.End.Row; rowNum++)
-                {
-                    var row = worksheet.Cells[string.Format("{0}:{0}", rowNum)];
-                    // just an example, you want to know if all cells of this row are empty
-                    bool allEmpty = row.All(c => string.IsNullOrWhiteSpace(c.Text));
-                    if (allEmpty) continue;
-
-                    // A header is optional; never discard the first meter reading.
-                    var dateColumn = worksheet.Cells[rowNum, 1].Text.Trim();
-                    var isHeader = firstNonEmptyRow &&
-                        (dateColumn.Equals("Date", StringComparison.OrdinalIgnoreCase) ||
-                         dateColumn.Equals("RegistrationDate", StringComparison.OrdinalIgnoreCase) ||
-                         dateColumn.Equals("OpnameDatum", StringComparison.OrdinalIgnoreCase) ||
-                         dateColumn.Equals("Datum", StringComparison.OrdinalIgnoreCase));
-                    firstNonEmptyRow = false;
-                    if (isHeader) continue;
-
-                    try
-                    {
-                        if (string.IsNullOrWhiteSpace(worksheet.Cells[rowNum, 1].Text) ||
-                            string.IsNullOrWhiteSpace(worksheet.Cells[rowNum, 2].Text))
-                            throw new FormatException("Date and normal reading are required.");
-                        meterReading = new Import.CsvMeterReading { SourceRow = rowNum };
-                        meterReading.Id = 0;
-                        meterReading.EnergyTypeId = energyType.Id;
-                        meterReading.RegistrationDate = Convert.ToDateTime(worksheet.Cells[rowNum, 1].Value);
-                        meterReading.RateNormal = Convert.ToDecimal(worksheet.Cells[rowNum, 2].Value);
-                        meterReading.RateLow = Convert.ToDecimal(worksheet.Cells[rowNum, 3].Value);
-                        meterReading.ReturnDeliveryNormal = Convert.ToDecimal(worksheet.Cells[rowNum, 4].Value);
-                        meterReading.ReturnDeliveryLow = Convert.ToDecimal(worksheet.Cells[rowNum, 5].Value);
-
-                        if (meter != null)
-                            meterReading.MeterId = meter.Id;
-
-                        meterReadings.Add(meterReading);
-                    }
-                    catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
-                    {
-                        throw new InvalidDataException($"Invalid CSV data on source row {rowNum}: {ex.Message}", ex);
-                    }
-                }
-            }
-        }
-
-        return meterReadings;
-    }
+        => File.Exists(fileName)
+            ? ImportFileReader.Read(fileName, new ImportDefinitionStore(_dbFileName).GetActive(), energyType, meter)
+            : [];
 }
