@@ -1,7 +1,9 @@
 using EnergyUse.Core.Context;
 using EnergyUse.Core.Controllers;
 using EnergyUse.Core.Manager;
+using EnergyUse.Models;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace EnergyUse.Tests;
@@ -141,13 +143,102 @@ public class DatabaseBackupTests : IDisposable
     }
 
     [Fact]
-    public void LegacyDatabaseWithoutCategoryJoinTableCanBeRestoredAndUpgraded()
+    public void MissingTariffCategoryTableIsRejectedBeforeSelectionOrRestore()
     {
-        var backup = DatabaseBackup.Create(database, backups);
-        using (var connection = open(backup)) execute(connection, "DROP TABLE TariffGroupCostCategories");
-        DatabaseBackup.Restore(backup, database);
-        using var upgraded = new EnergyUseContext(database);
-        Assert.Empty(upgraded.TariffGroupCostCategories.ToList());
+        var incomplete = DatabaseBackup.Create(database, backups);
+        using (var connection = open(incomplete))
+            execute(connection, "DROP TABLE TariffGroupCostCategories");
+
+        Assert.Throws<InvalidDataException>(() => DatabaseSetup.OpenExisting(incomplete));
+        Assert.Throws<InvalidDataException>(() => DatabaseBackup.Restore(incomplete, database));
+        Assert.Equal("original", read(database));
+    }
+
+    [Fact]
+    public void SetupSupportsSemicolonsAndCreatesBothAddressForeignKeys()
+    {
+        var target = Path.Combine(_directory, "new;2026.db");
+        var template = new Address { Id = 42, Description = "New address" };
+        DatabaseSetup.Create(target, overwrite: false, setup =>
+        {
+            setup.AddDefaultAddress(template);
+            setup.AddDefaultCostCategories(new[]
+            {
+                new CostCategory
+                {
+                    Name = "Example",
+                    CalculationTypeId = 1,
+                    EnergyTypeId = 1,
+                    EnergySubTypeId = 1,
+                    TariffGroupTypeId = 2,
+                    UnitId = "kWh"
+                }
+            });
+        });
+
+        DatabaseSetup.OpenExisting(target);
+        using var context = new EnergyUseContext(target);
+        var address = Assert.Single(context.Addresses);
+        Assert.Equal(42L, template.Id);
+        Assert.Equal("New address", address.Description);
+        Assert.Equal(2L, address.DefaultTariffGroupId);
+        Assert.Equal(1L, address.GeneralTariffGroupId);
+        Assert.Equal(2L, Assert.Single(context.TariffGroupCostCategories).TariffGroupId);
+        address.DefaultTariffGroupId = 9999;
+        var error = Assert.Throws<DbUpdateException>(() => context.SaveChanges());
+        Assert.IsType<SqliteException>(error.InnerException);
+    }
+
+    [Fact]
+    public void ConfirmedOverwriteReplacesTheDatabaseIncludingDataInWal()
+    {
+        using var live = open(database);
+        execute(live, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; UPDATE BackupTest SET Value='in WAL'");
+        DatabaseSetup.Create(database, overwrite: true,
+            setup => setup.AddDefaultAddress(new Address { Description = "Replacement" }));
+
+        Assert.Equal("Replacement", scalar(live, "SELECT Description FROM Addresses"));
+        Assert.Equal("0", scalar(live, "SELECT CAST(COUNT(*) AS TEXT) FROM sqlite_schema WHERE name = 'BackupTest'"));
+    }
+
+    [Fact]
+    public void FailedSetupLeavesExistingDatabaseAndRemovesStaging()
+    {
+        Assert.Throws<InvalidOperationException>(() => DatabaseSetup.Create(database, overwrite: true, setup =>
+        {
+            setup.AddDefaultAddress(new Address { Description = "Incomplete" });
+            throw new InvalidOperationException("Setup failed");
+        }));
+
+        Assert.Equal("original", read(database));
+        Assert.Empty(Directory.GetFiles(_directory, ".energy-setup-*"));
+    }
+
+    [Fact]
+    public void SetupWithoutOverwriteLeavesAnExistingDestinationIntact()
+    {
+        Assert.Throws<IOException>(() => DatabaseSetup.Create(database, overwrite: false,
+            setup => setup.AddDefaultAddress(new Address { Description = "Ignored" })));
+
+        Assert.Equal("original", read(database));
+        Assert.Empty(Directory.GetFiles(_directory, ".energy-setup-*"));
+    }
+
+    [Fact]
+    public void ExistingDatabaseWithoutDefaultTariffGroupConstraintIsRejected()
+    {
+        using (var connection = open(database))
+        {
+            execute(connection, """
+                PRAGMA foreign_keys = OFF;
+                CREATE TABLE AddressesUnchecked AS SELECT * FROM Addresses;
+                DROP TABLE Addresses;
+                ALTER TABLE AddressesUnchecked RENAME TO Addresses;
+                """);
+        }
+
+        Assert.Throws<InvalidDataException>(() => DatabaseSetup.OpenExisting(database));
+        Assert.Equal("original", read(database));
     }
 
     [Fact]

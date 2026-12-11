@@ -19,6 +19,7 @@ public partial class Address
     public long? DefaultTariffGroupId { get; set; }
     public long? GeneralTariffGroupId { get; set; }
 
+    public virtual TariffGroup? DefaultTariffGroup { get; set; }
     public virtual TariffGroup? TariffGroup { get; set; }
     public virtual ICollection<Meter> Meters { get; set; }
     public virtual ICollection<Payment>? Payments { get; set; }

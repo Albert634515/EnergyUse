@@ -1,4 +1,5 @@
 ﻿using EnergyUse.Models;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace EnergyUse.Core.Context;
@@ -6,29 +7,28 @@ namespace EnergyUse.Core.Context;
 public partial class EnergyUseContext : DbContext
 {
     private readonly string _dbFileName;
+    private readonly bool _pooling;
 
     public EnergyUseContext(string dbFileName) : this(dbFileName, true)
     {
     }
 
-    internal EnergyUseContext(string dbFileName, bool initializeDatabase) : base()
+    internal EnergyUseContext(string dbFileName, bool initializeDatabase, bool pooling = true)
     {
-        //_dbFileName = "c:\\Temp\\EnergyUse_test.sqlite";
-        //_dbFileName = "c:\\Temp\\EnergyUse.db";
         _dbFileName = dbFileName;
-
-        // Start with a clean database
-        //Database.EnsureDeleted();
-        if (initializeDatabase)
-        {
-            var created = Database.EnsureCreated();
-            TariffGroupCostCategorySchema.EnsureCreated(this, created);
-        }
+        _pooling = pooling;
+        if (initializeDatabase && !string.IsNullOrWhiteSpace(dbFileName))
+            Database.EnsureCreated();
     }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        optionsBuilder.UseSqlite($"Filename={_dbFileName}");
+        optionsBuilder.UseSqlite(new SqliteConnectionStringBuilder
+        {
+            DataSource = _dbFileName,
+            ForeignKeys = true,
+            Pooling = _pooling
+        }.ToString());
         optionsBuilder.EnableSensitiveDataLogging();
     }
 
@@ -61,7 +61,7 @@ public partial class EnergyUseContext : DbContext
             entity.Property(e => e.SubsidyAmount).HasColumnType("NUMERIC").HasDefaultValueSql("0");
             entity.Property(e => e.SolarPurchaseAmount).HasColumnType("NUMERIC").HasDefaultValueSql("0");
 
-            entity.HasOne(d => d.TariffGroup).WithMany(p => p.Addresses).HasForeignKey(d => d.DefaultTariffGroupId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne(d => d.DefaultTariffGroup).WithMany().HasForeignKey(d => d.DefaultTariffGroupId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne(d => d.TariffGroup).WithMany(p => p.Addresses).HasForeignKey(d => d.GeneralTariffGroupId).OnDelete(DeleteBehavior.NoAction);
 
             entity.HasIndex(i => i.Id, "AD_ID").IsUnique();
@@ -116,15 +116,6 @@ public partial class EnergyUseContext : DbContext
             entity.HasOne(d => d.Unit).WithMany(p => p.CostCategories).HasForeignKey(d => d.UnitId).OnDelete(DeleteBehavior.NoAction);
 
             entity.HasIndex(i => i.EnergyTypeId, "CC_EnergyTypeId");
-        });
-
-        modelBuilder.Entity<CostType>(entity =>
-        {
-            entity.Property(e => e.Id).ValueGeneratedOnAdd();
-            entity.Property(e => e.Description).HasColumnType("VARCHAR (100)");
-            entity.Property(e => e.Name).HasColumnType("VARCHAR (25)").IsRequired();
-
-            entity.HasOne(d => d.CostCategory).WithMany(p => p.CostTypes).HasForeignKey(d => d.CostCategoryId);
         });
 
         modelBuilder.Entity<CalculatedUnitPrice>(entity =>

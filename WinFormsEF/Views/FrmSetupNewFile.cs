@@ -1,25 +1,17 @@
 ﻿using EnergyUse.Common.Enums;
 using EnergyUse.Common.Libs;
-using EnergyUse.Core.Controllers;
+using DatabaseSetup = EnergyUse.Core.Manager.DatabaseSetup;
+using SetupNewFile = EnergyUse.Core.UnitOfWork.SetupNewFile;
 using EnergyUse.Models;
 
 namespace WinFormsEF.Views;
 
 public partial class FrmSetupNewFile : Form
 {
-    #region FormProperties
-
-    private SetupNewFileController _controller;
-
-    #endregion
-
     #region InitForm
 
     public FrmSetupNewFile()
     {
-        _controller = new SetupNewFileController(Managers.Config.GetDbFileName());
-        _controller.Initialize();
-
         InitializeComponent();
         setBaseFormSettings();
     }
@@ -68,13 +60,6 @@ public partial class FrmSetupNewFile : Form
             return false;
         }
 
-        var selectedFile = Path.Combine(txtTargetDirectory.Text, TxtNewDbFile.Text);
-        if (File.Exists(selectedFile) && RbNewFile.Checked)
-        {
-            if (MessageBox.Show(this, "Selected file already exits, are you sure you want to create a new file and overwrite selected file?", "Overwrite existing?", MessageBoxButtons.YesNo) == DialogResult.No)
-                return false;
-        }
-
         return true;
     }
 
@@ -108,52 +93,48 @@ public partial class FrmSetupNewFile : Form
 
     private void CmdCreateNewDb_Click(object sender, EventArgs e)
     {
-        var targetFile = Path.Combine(txtTargetDirectory.Text.Trim(), TxtNewDbFile.Text.Trim());
-        var currentFile = Managers.Config.GetDbFileName().Trim();
-
-        if (!validateNewSetup())
-            return;
-
-        Cursor.Current = Cursors.WaitCursor;
-
-        if (!Directory.Exists(Path.GetDirectoryName(targetFile)))
-            Directory.CreateDirectory(Path.GetDirectoryName(targetFile));
-
-        if (RbNewFile.Checked)
+        try
         {
-            // Write new db to app config
-            Managers.Config.SetDbFileName(targetFile);
+            var targetFile = Path.Combine(txtTargetDirectory.Text.Trim(), TxtNewDbFile.Text.Trim());
+            var currentFile = Managers.Config.GetDbFileName()?.Trim();
+            var overwrite = RbNewFile.Checked && File.Exists(targetFile);
+            if (!validateNewSetup(targetFile, overwrite))
+                return;
 
-            //Reconnect
-            _controller.UnitOfWork = new EnergyUse.Core.UnitOfWork.SetupNewFile(targetFile);
+            Cursor.Current = Cursors.WaitCursor;
+            if (RbNewFile.Checked)
+            {
+                DatabaseSetup.Create(targetFile, overwrite, setup =>
+                {
+                    bsAddress.EndEdit();
+                    var addressId = setup.AddDefaultAddress((Address)bsAddress.Current);
+                    foreach (var energyType in (List<EnergyType>)bsEnergyTypes.DataSource)
+                        setupMeter(setup, energyType, addressId);
 
-            // Set as current in app config during creation to add new data
-            setAsDefaultFile(targetFile);
+                    if (ChkAddBaseData.Checked)
+                        setup.AddDefaultCostCategories(getListOfNewCostCategories(setup));
+                });
+            }
+            else
+            {
+                DatabaseSetup.OpenExisting(targetFile);
+            }
 
-            setUpNewAddress();
-            setUpNewMeters();
+            if (ChkSetAsDefaultFile.Checked || RbExistingFile.Checked || string.IsNullOrWhiteSpace(currentFile))
+                Managers.Config.SetDbFileName(Path.GetFullPath(targetFile));
 
-            if (ChkAddBaseData.Checked)
-                setUpCostCategory();
+            MessageBox.Show(this, "Database has been set up.");
+            Close();
         }
-
-        if (ChkSetAsDefaultFile.Checked || RbExistingFile.Checked)
-            setAsDefaultFile(targetFile);
-        else if (ChkSetAsDefaultFile.Checked == false && !string.IsNullOrWhiteSpace(currentFile))
-            setAsDefaultFile(currentFile);
-        else
-            setAsDefaultFile(targetFile);
-
-        Cursor.Current = Cursors.Default;
-
-        var message = "Database has been setup";
-        MessageBox.Show(this, message);
-        Close();
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Database setup failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            Cursor.Current = Cursors.Default;
+        }
     }
-
-    #endregion
-
-    #region Events
 
     private void RbNewFile_CheckedChanged(object sender, EventArgs e)
     {
@@ -239,23 +220,22 @@ public partial class FrmSetupNewFile : Form
             TxtNewDbFile.Text = "EnergyUse.db";
     }
 
-    private bool validateNewSetup()
+    private bool validateNewSetup(string targetFile, bool overwrite)
     {
-        var targetFile = Path.Combine(txtTargetDirectory.Text.Trim(), TxtNewDbFile.Text.Trim());
 
-        if (RbNewFile.Checked && string.IsNullOrWhiteSpace(targetFile))
+        if (RbNewFile.Checked && string.IsNullOrWhiteSpace(TxtNewDbFile.Text))
         {
             MessageBox.Show(this, "Please first select an new database filename");
             return false;
         }
 
-        if (RbNewFile.Checked && File.Exists(targetFile))
+        if (overwrite)
         {
             if (MessageBox.Show(this, "File already exists, overwrite?", "Overwrite?", MessageBoxButtons.YesNo) == DialogResult.No)
                 return false;
         }
 
-        if (RbExistingFile.Checked && string.IsNullOrWhiteSpace(targetFile))
+        if (RbExistingFile.Checked && string.IsNullOrWhiteSpace(TxtNewDbFile.Text))
         {
             MessageBox.Show(this, "Please first select an existing database filename");
             return false;
@@ -263,19 +243,11 @@ public partial class FrmSetupNewFile : Form
 
         if (RbExistingFile.Checked && !File.Exists(targetFile))
         {
-            if (MessageBox.Show(this, "File does not exists?", "File not found?", MessageBoxButtons.YesNo) == DialogResult.No)
-                return false;
+            MessageBox.Show(this, "The selected database file does not exist.", "File not found");
+            return false;
         }
 
         return true;
-    }
-
-    private void setAsDefaultFile(string defaultFile)
-    {
-        if (!File.Exists(defaultFile))
-            MessageBox.Show(this, $"File {defaultFile} does not exits or is not acessable, set as default is not possible");
-        else
-            Managers.Config.SetDbFileName(defaultFile);
     }
 
     private void setBaseFormSettings()
@@ -284,7 +256,6 @@ public partial class FrmSetupNewFile : Form
 
         if (!string.IsNullOrEmpty(sourceDb) && File.Exists(sourceDb))
         {
-            _controller.UnitOfWork = new EnergyUse.Core.UnitOfWork.SetupNewFile(Managers.Config.GetDbFileName());
             Managers.Settings.SetBaseFormSettings(this);
         }
 
@@ -313,63 +284,25 @@ public partial class FrmSetupNewFile : Form
         }
     }
 
-    private void setUpCostCategory()
-    {
-        var costCategories = getListOfNewCostCategories();
-        var tmpCostCategoryId = 0;
-        foreach (var costCategory in costCategories)
-        {
-            tmpCostCategoryId++;
-
-            costCategory.Id = tmpCostCategoryId;
-            _controller.UnitOfWork.CostCategoriesRepo.Add(costCategory);
-        }
-
-        _controller.UnitOfWork.Complete();
-    }
-
-    private void setUpNewAddress()
-    {
-        var address = (Address)bsAddress.Current;
-        var tarifGroupDefaultDefault = _controller.UnitOfWork.TarifGroupRepo.SelectById((long)TariffGroupType.EnergyCosts);
-        var tarifGroupDefaultGeneral = _controller.UnitOfWork.TarifGroupRepo.SelectById((long)TariffGroupType.GeneralCosts);
-
-        address.DefaultTariffGroupId = tarifGroupDefaultDefault.Id;
-        address.GeneralTariffGroupId = tarifGroupDefaultGeneral.Id;
-        address.DefaultAddress = true;
-        _controller.UnitOfWork.AddressRepo.Add(address);
-        _controller.UnitOfWork.Complete();
-    }
-
-    private void setupMeter(EnergyType energyType, long addressId)
+    private static void setupMeter(SetupNewFile setup, EnergyType energyType, long addressId)
     {
         Meter meter = new Meter();
         meter.Description = $"{energyType.Name} meter";
         meter.Number = $"Meter no. for {energyType.Name}";
         meter.AddressId = addressId;
         meter.EnergyTypeId = energyType.Id;
-        _controller.UnitOfWork.MeterRepo.Add(meter);
-        _controller.UnitOfWork.Complete();
+        setup.MeterRepo.Add(meter);
+        setup.Complete();
     }
 
-    private void setUpNewMeters()
-    {
-        var energyTypeList = (List<EnergyType>)bsEnergyTypes.DataSource;
-        var address = (Address)bsAddress.Current;
-        foreach (var energyType in energyTypeList)
-        {
-            setupMeter(energyType, address.Id);
-        }
-    }
-
-    private List<CostCategory> getListOfNewCostCategories()
+    private static List<CostCategory> getListOfNewCostCategories(SetupNewFile setup)
     {
         var costCategories = new List<CostCategory>();
-        var calTypePU = _controller.UnitOfWork.CalculationTypeRepo.SelectByDescription("Per Unit");
-        var calTypePd = _controller.UnitOfWork.CalculationTypeRepo.SelectByDescription("Per Day");
-        var energyTypeElectricity = _controller.UnitOfWork.EnergyTypeRepo.SelectByName("Electricity");
-        var energySubType = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("Normal");
-        var energySubTypeOther = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("Other");
+        var calTypePU = setup.CalculationTypeRepo.SelectByDescription("Per Unit").GetAwaiter().GetResult()!;
+        var calTypePd = setup.CalculationTypeRepo.SelectByDescription("Per Day").GetAwaiter().GetResult()!;
+        var energyTypeElectricity = setup.EnergyTypeRepo.SelectByName("Electricity").GetAwaiter().GetResult();
+        var energySubType = setup.EnergySubTypeRepo.SelectByDescription("Normal").GetAwaiter().GetResult()!;
+        var energySubTypeOther = setup.EnergySubTypeRepo.SelectByDescription("Other").GetAwaiter().GetResult()!;
         CostCategory costCategory;
         if (energyTypeElectricity != null)
         {
@@ -383,7 +316,7 @@ public partial class FrmSetupNewFile : Form
             costCategory.TariffGroupTypeId = (int)TariffGroupType.EnergyCosts;
             costCategories.Add(costCategory);
 
-            energySubType = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("Low");
+            energySubType = setup.EnergySubTypeRepo.SelectByDescription("Low").GetAwaiter().GetResult()!;
             costCategory = new CostCategory();
             costCategory.Name = "Energy rate low";
             costCategory.SortOrder = 2;
@@ -394,7 +327,7 @@ public partial class FrmSetupNewFile : Form
             costCategory.TariffGroupTypeId = (int)TariffGroupType.EnergyCosts;
             costCategories.Add(costCategory);
 
-            energySubType = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("ReturnNormal");
+            energySubType = setup.EnergySubTypeRepo.SelectByDescription("ReturnNormal").GetAwaiter().GetResult()!;
             costCategory = new CostCategory();
             costCategory.Name = "Return delivery normal rate";
             costCategory.SortOrder = 3;
@@ -405,7 +338,7 @@ public partial class FrmSetupNewFile : Form
             costCategory.TariffGroupTypeId = (int)TariffGroupType.EnergyCosts;
             costCategories.Add(costCategory);
 
-            energySubType = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("ReturnLow");
+            energySubType = setup.EnergySubTypeRepo.SelectByDescription("ReturnLow").GetAwaiter().GetResult()!;
             costCategory = new CostCategory();
             costCategory.Name = "Return delivery low rate";
             costCategory.SortOrder = 4;
@@ -463,10 +396,10 @@ public partial class FrmSetupNewFile : Form
             costCategories.Add(costCategory);
         }
 
-        var energyTypeGas = _controller.UnitOfWork.EnergyTypeRepo.SelectByName("Gas");
+        var energyTypeGas = setup.EnergyTypeRepo.SelectByName("Gas").GetAwaiter().GetResult();
         if (energyTypeGas != null)
         {
-            energySubType = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("Normal");
+            energySubType = setup.EnergySubTypeRepo.SelectByDescription("Normal").GetAwaiter().GetResult()!;
             costCategory = new CostCategory();
             costCategory.Name = "Energie tarief gas";
             costCategory.SortOrder = 2;
@@ -536,10 +469,10 @@ public partial class FrmSetupNewFile : Form
             costCategories.Add(costCategory);
         }
 
-        var energyTypeWater = _controller.UnitOfWork.EnergyTypeRepo.SelectByName("Water");
+        var energyTypeWater = setup.EnergyTypeRepo.SelectByName("Water").GetAwaiter().GetResult();
         if (energyTypeWater != null)
         {
-            energySubType = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("Normal");
+            energySubType = setup.EnergySubTypeRepo.SelectByDescription("Normal").GetAwaiter().GetResult()!;
             costCategory = new CostCategory();
             costCategory.Name = "Energie tarief water";
             costCategory.SortOrder = 3;

@@ -1,4 +1,5 @@
-﻿using EnergyUse.Core.Context;
+﻿using EnergyUse.Common.Enums;
+using EnergyUse.Core.Context;
 using EnergyUse.Core.Interfaces;
 using EnergyUse.Core.Repositories;
 
@@ -17,9 +18,13 @@ public class SetupNewFile : IUnitOfWork
     public RepoAddress AddressRepo;
     public RepoMeter MeterRepo;
 
-    public SetupNewFile(string dbFileName)
+    public SetupNewFile(string dbFileName) : this(dbFileName, pooling: true)
     {
-        _context = new EnergyUseContext(dbFileName);
+    }
+
+    internal SetupNewFile(string dbFileName, bool pooling)
+    {
+        _context = new EnergyUseContext(dbFileName, initializeDatabase: true, pooling: pooling);
                                
         CalculationTypeRepo = new RepoCalculationType(_context);
         EnergyTypeRepo = new RepoEnergyType(_context);
@@ -28,6 +33,44 @@ public class SetupNewFile : IUnitOfWork
         CostCategoriesRepo = new RepoCostCategories(_context);
         AddressRepo = new RepoAddress(_context);
         MeterRepo = new RepoMeter(_context);
+    }
+
+    public long AddDefaultAddress(Models.Address template)
+    {
+        var groups = _context.TariffGroups.ToDictionary(group => group.TypeId, group => group.Id);
+        var address = new Models.Address
+        {
+            Description = template.Description,
+            PostalCode = template.PostalCode,
+            City = template.City,
+            Street = template.Street,
+            HouseNumber = template.HouseNumber,
+            SolarPanelsAvailable = template.SolarPanelsAvailable,
+            TotalCapacity = template.TotalCapacity,
+            SubsidyAmount = template.SubsidyAmount,
+            SolarPurchaseAmount = template.SolarPurchaseAmount,
+            DefaultAddress = true,
+            DefaultTariffGroupId = groups[(int)TariffGroupType.EnergyCosts],
+            GeneralTariffGroupId = groups[(int)TariffGroupType.GeneralCosts]
+        };
+        AddressRepo.Add(address);
+        Complete();
+        return address.Id;
+    }
+
+    public void AddDefaultCostCategories(IEnumerable<Models.CostCategory> categories)
+    {
+        var groups = _context.TariffGroups.ToDictionary(group => group.TypeId, group => group.Id);
+        foreach (var category in categories)
+        {
+            _context.TariffGroupCostCategories.Add(new Models.TariffGroupCostCategory
+            {
+                TariffGroupId = groups[category.TariffGroupTypeId],
+                CostCategory = category
+            });
+        }
+
+        Complete();
     }
 
     public int Complete()

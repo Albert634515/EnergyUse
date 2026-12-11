@@ -5,7 +5,6 @@ public partial class CostCategory
     public CostCategory()
     {
         AdditionalCategoryAndGroupInfos = new HashSet<AdditionalCategoryAndGroupInfo>();
-        CostTypes = new HashSet<CostType>();
         Rates = new HashSet<Rate>();
         VatTarifs = new HashSet<VatTarif>();
     }
@@ -34,7 +33,6 @@ public partial class CostCategory
     public virtual CalculationType CalculationType { get; set; } = null!;
     public virtual EnergySubType EnergySubType { get; set; } = null!;
     public virtual EnergyType? EnergyType { get; set; }
-    public virtual ICollection<CostType> CostTypes { get; set; }
     public virtual ICollection<Rate> Rates { get; set; }
     public virtual ICollection<VatTarif> VatTarifs { get; set; }
     public virtual ICollection<AdditionalCategoryAndGroupInfo>? AdditionalCategoryAndGroupInfos { get; set; }

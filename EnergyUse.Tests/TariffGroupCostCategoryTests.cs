@@ -2,7 +2,6 @@ using EnergyUse.Core.Context;
 using EnergyUse.Core.Controllers;
 using EnergyUse.Core.Repositories;
 using EnergyUse.Models;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace EnergyUse.Tests;
@@ -20,16 +19,18 @@ public class TariffGroupCostCategoryTests : IDisposable
     }
 
     [Fact]
-    public async Task UpgradePreservesTypeChoicesAndExistingRatePairsOnlyOnce()
+    public async Task ReopeningPreservesExplicitCategoryLinksWithoutRecreatingRemovedLinks()
     {
         long categoryId;
         using (var context = new EnergyUseContext(_path))
         {
             categoryId = addCategory(context);
+            context.TariffGroupCostCategories.AddRange(
+                new TariffGroupCostCategory { CostCategoryId = categoryId, TariffGroupId = 1 },
+                new TariffGroupCostCategory { CostCategoryId = categoryId, TariffGroupId = 2 });
             context.Rates.Add(new Rate { CostCategoryId = categoryId, TariffGroupId = 1, EnergyTypeId = 1,
                 StartRate = new DateTime(2026, 1, 1), EndRate = new DateTime(2026, 12, 31), RateTypeId = 1 });
             context.SaveChanges();
-            context.Database.ExecuteSqlRaw("DROP TABLE TariffGroupCostCategories");
         }
         using (var context = new EnergyUseContext(_path))
         {

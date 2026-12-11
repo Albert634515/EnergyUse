@@ -19,15 +19,15 @@ public static class DatabaseBackup
         try
         {
             createSnapshot(sourcePath, staging);
-            using (var snapshot = open(staging, SqliteOpenMode.ReadOnly))
-                validate(snapshot);
+            using (var snapshot = Open(staging, SqliteOpenMode.ReadOnly))
+                Validate(snapshot);
             // Publish only a completed, validated backup; never overwrite an earlier backup.
             File.Move(staging, destination);
             return destination;
         }
         finally
         {
-            deleteStaging(staging);
+            DeleteStaging(staging);
         }
     }
 
@@ -43,13 +43,13 @@ public static class DatabaseBackup
         {
             // Work from a private snapshot so validation and restoration use exactly the same data.
             createSnapshot(sourcePath, staging);
-            using var snapshot = open(staging, SqliteOpenMode.ReadOnly);
-            validate(snapshot);
+            using var snapshot = Open(staging, SqliteOpenMode.ReadOnly);
+            Validate(snapshot);
             string? safetyBackup = null;
             if (backupDirectory != null)
                 safetyBackup = Create(destinationPath, backupDirectory);
 
-            using var destination = open(destinationPath, SqliteOpenMode.ReadWrite);
+            using var destination = Open(destinationPath, SqliteOpenMode.ReadWrite);
             using (var command = destination.CreateCommand())
             {
                 command.CommandText = "PRAGMA synchronous = FULL";
@@ -62,15 +62,15 @@ public static class DatabaseBackup
         }
         finally
         {
-            deleteStaging(staging);
+            DeleteStaging(staging);
         }
     }
 
     private static void createSnapshot(string source, string staging)
     {
         using (new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
-        using var input = open(source, SqliteOpenMode.ReadOnly);
-        using var output = open(staging, SqliteOpenMode.ReadWrite);
+        using var input = Open(source, SqliteOpenMode.ReadOnly);
+        using var output = Open(staging, SqliteOpenMode.ReadWrite);
         input.BackupDatabase(output);
         // Backups must be portable single files, even when the source uses WAL mode.
         using var command = output.CreateCommand();
@@ -79,7 +79,7 @@ public static class DatabaseBackup
             throw new IOException("Could not create a standalone database backup.");
     }
 
-    private static SqliteConnection open(string file, SqliteOpenMode mode)
+    internal static SqliteConnection Open(string file, SqliteOpenMode mode)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -109,7 +109,7 @@ public static class DatabaseBackup
         return path;
     }
 
-    private static void validate(SqliteConnection connection)
+    internal static void Validate(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA integrity_check";
@@ -129,13 +129,17 @@ public static class DatabaseBackup
             using (var reader = command.ExecuteReader())
                 while (reader.Read()) columns.Add(reader.GetString(1));
 
-            // This table is added automatically when older EnergyUse databases are opened.
-            if (table == "TariffGroupCostCategories" && columns.Count == 0)
-                continue;
             var store = StoreObjectIdentifier.Table(table, entity.GetSchema());
             if (entity.GetProperties().Any(property => !columns.Contains(property.GetColumnName(store)!)))
                 throw new InvalidDataException($"The file is not a compatible EnergyUse database: table '{table}' is missing or incomplete.");
         }
+
+        command.CommandText = """
+            SELECT 1 FROM pragma_foreign_key_list('Addresses')
+            WHERE "from" = 'DefaultTariffGroupId' AND "table" = 'TariffGroups' AND "to" = 'Id'
+            """;
+        if (command.ExecuteScalar() == null)
+            throw new InvalidDataException("The database is missing the default tariff group constraint.");
 
         command.CommandText = "PRAGMA foreign_key_check";
         using var foreignKeys = command.ExecuteReader();
@@ -143,7 +147,7 @@ public static class DatabaseBackup
             throw new InvalidDataException("The database contains invalid references between records.");
     }
 
-    private static void deleteStaging(string path)
+    internal static void DeleteStaging(string path)
     {
         // Cleanup must not hide the original error or report a committed restore as a failure.
         foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })

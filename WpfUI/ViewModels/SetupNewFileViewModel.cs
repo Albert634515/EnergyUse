@@ -1,5 +1,6 @@
 ﻿using EnergyUse.Common.Enums;
-using EnergyUse.Core.Controllers;
+using DatabaseSetup = EnergyUse.Core.Manager.DatabaseSetup;
+using SetupNewFile = EnergyUse.Core.UnitOfWork.SetupNewFile;
 using EnergyUse.Core.Interfaces;
 using EnergyUse.Models;
 using System.Collections.ObjectModel;
@@ -14,7 +15,6 @@ namespace WpfUI.ViewModels;
 public class SetupNewFileViewModel : ViewModelBase
 {
     private readonly IDialogService _dialogService;
-    private SetupNewFileController? _controller;
 
     public event Action? RequestClose;
 
@@ -355,44 +355,33 @@ public class SetupNewFileViewModel : ViewModelBase
 
     private bool createDatabase()
     {
-        var targetFile = getTargetFile();
-        var currentFile = Managers.Config.GetDbFileName()?.Trim();
-
-        if (!validateNewSetup(targetFile))
-            return false;
-
         try
         {
+            var targetFile = getTargetFile();
+            var currentFile = Managers.Config.GetDbFileName().Trim();
+            var overwrite = IsNewFile && File.Exists(targetFile);
+            if (!validateNewSetup(targetFile, overwrite))
+                return false;
+
             if (IsNewFile)
             {
-                var folder = Path.GetDirectoryName(targetFile);
-                if (string.IsNullOrWhiteSpace(folder))
+                DatabaseSetup.Create(targetFile, overwrite, setup =>
                 {
-                    StatusMessage = "Selecteer een geldige doelmap.";
-                    return false;
-                }
+                    var addressId = setup.AddDefaultAddress(Address);
+                    foreach (var energyType in EnergyTypes.Where(item => item.IsSelected))
+                        setupMeter(setup, energyType.EnergyType, addressId);
 
-                Directory.CreateDirectory(folder);
-
-                Managers.Config.SetDbFileName(targetFile);
-                _controller = new SetupNewFileController(targetFile);
-                _controller.UnitOfWork = new EnergyUse.Core.UnitOfWork.SetupNewFile(targetFile);
-
-                setAsDefaultFile(targetFile);
-
-                setupNewAddress();
-                setupNewMeters();
-
-                if (AddBaseData)
-                    setupCostCategory();
+                    if (AddBaseData)
+                        setup.AddDefaultCostCategories(getListOfNewCostCategories(setup));
+                });
+            }
+            else
+            {
+                DatabaseSetup.OpenExisting(targetFile);
             }
 
-            if (!IsNewFile)
-                setAsDefaultFile(targetFile);
-            else if (!SetAsDefaultFileOption && !string.IsNullOrWhiteSpace(currentFile))
-                setAsDefaultFile(currentFile);
-            else
-                setAsDefaultFile(targetFile);
+            if (!IsNewFile || SetAsDefaultFileOption || string.IsNullOrWhiteSpace(currentFile))
+                Managers.Config.SetDbFileName(Path.GetFullPath(targetFile));
 
             StatusMessage = IsNewFile
                 ? "Database succesvol aangemaakt."
@@ -401,7 +390,7 @@ public class SetupNewFileViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            StatusMessage = "Fout bij aanmaken database: " + ex.Message;
+            StatusMessage = "Fout bij instellen database: " + ex.Message;
             return false;
         }
     }
@@ -415,7 +404,7 @@ public class SetupNewFileViewModel : ViewModelBase
         return Path.Combine(TargetDirectory.Trim(), Path.GetFileName(selectedFile));
     }
 
-    private bool validateNewSetup(string targetFile)
+    private bool validateNewSetup(string targetFile, bool overwrite)
     {
 
         if (IsNewFile && string.IsNullOrWhiteSpace(targetFile))
@@ -424,7 +413,7 @@ public class SetupNewFileViewModel : ViewModelBase
             return false;
         }
 
-        if (IsNewFile && File.Exists(targetFile))
+        if (overwrite)
         {
             if (!_dialogService.ShowYesNo("Bestand bestaat al. Overschrijven?", "Overschrijven?"))
                 return false;
@@ -445,51 +434,8 @@ public class SetupNewFileViewModel : ViewModelBase
         return true;
     }
 
-    private void setAsDefaultFile(string file)
+    private static void setupMeter(SetupNewFile setup, EnergyType type, long addressId)
     {
-        if (!File.Exists(file))
-            _dialogService.Show($"Bestand {file} bestaat niet of is niet toegankelijk.", "Fout");
-        else
-            Managers.Config.SetDbFileName(file);
-    }
-
-    private void setupNewAddress()
-    {
-        if (_controller == null || Address == null)
-            return;
-
-        var address = Address;
-
-        var defaultTariffGroup = _controller.UnitOfWork.TarifGroupRepo
-            .SelectById((long)TariffGroupType.EnergyCosts);
-
-        var generalTariffGroup = _controller.UnitOfWork.TarifGroupRepo
-            .SelectById((long)TariffGroupType.GeneralCosts);
-
-        address.DefaultTariffGroupId = defaultTariffGroup?.Id ?? 0;
-        address.GeneralTariffGroupId = generalTariffGroup?.Id ?? 0;
-        address.DefaultAddress = true;
-
-        _controller.UnitOfWork.AddressRepo.Add(address);
-        _controller.UnitOfWork.Complete();
-    }
-
-    private void setupNewMeters()
-    {
-        if (Address == null)
-            return;
-
-        var addressId = Address.Id;
-
-        foreach (var et in EnergyTypes.Where(e => e.IsSelected).Select(e => e.EnergyType))
-            setupMeter(et, addressId);
-    }
-
-    private void setupMeter(EnergyType type, long addressId)
-    {
-        if (_controller == null)
-            return;
-
         var meter = new Meter
         {
             Description = $"{type.Name} meter",
@@ -498,43 +444,23 @@ public class SetupNewFileViewModel : ViewModelBase
             EnergyTypeId = type.Id
         };
 
-        _controller.UnitOfWork.MeterRepo.Add(meter);
-        _controller.UnitOfWork.Complete();
+        setup.MeterRepo.Add(meter);
+        setup.Complete();
     }
 
     // ---------------------------------------------------------
     // Cost categories (volledig)
     // ---------------------------------------------------------
-    private void setupCostCategory()
+    private static List<CostCategory> getListOfNewCostCategories(SetupNewFile setup)
     {
-        if (_controller == null)
-            return;
-
-        var categories = getListOfNewCostCategories();
-        int id = 1;
-
-        foreach (var c in categories)
-        {
-            c.Id = id++;
-            _controller.UnitOfWork.CostCategoriesRepo.Add(c);
-        }
-
-        _controller.UnitOfWork.Complete();
-    }
-
-    private List<CostCategory> getListOfNewCostCategories()
-    {
-        if (_controller == null)
-            return new List<CostCategory>();
-
         var costCategories = new List<CostCategory>();
 
-        var calTypePU = _controller.UnitOfWork.CalculationTypeRepo.SelectByDescription("Per Unit");
-        var calTypePd = _controller.UnitOfWork.CalculationTypeRepo.SelectByDescription("Per Day");
-        var energySubType = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("Normal");
-        var energySubTypeOther = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("Other");
+        var calTypePU = setup.CalculationTypeRepo.SelectByDescription("Per Unit").GetAwaiter().GetResult()!;
+        var calTypePd = setup.CalculationTypeRepo.SelectByDescription("Per Day").GetAwaiter().GetResult()!;
+        var energySubType = setup.EnergySubTypeRepo.SelectByDescription("Normal").GetAwaiter().GetResult()!;
+        var energySubTypeOther = setup.EnergySubTypeRepo.SelectByDescription("Other").GetAwaiter().GetResult()!;
         // ELECTRICITY
-        var electricity = _controller.UnitOfWork.EnergyTypeRepo.SelectByName("Electricity");
+        var electricity = setup.EnergyTypeRepo.SelectByName("Electricity").GetAwaiter().GetResult();
         if (electricity != null)
         {
             costCategories.Add(new CostCategory
@@ -548,7 +474,7 @@ public class SetupNewFileViewModel : ViewModelBase
                 TariffGroupTypeId = (int)TariffGroupType.EnergyCosts
             });
 
-            var low = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("Low");
+            var low = setup.EnergySubTypeRepo.SelectByDescription("Low").GetAwaiter().GetResult()!;
             costCategories.Add(new CostCategory
             {
                 Name = "Energy rate low",
@@ -560,7 +486,7 @@ public class SetupNewFileViewModel : ViewModelBase
                 TariffGroupTypeId = (int)TariffGroupType.EnergyCosts
             });
 
-            var retNorm = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("ReturnNormal");
+            var retNorm = setup.EnergySubTypeRepo.SelectByDescription("ReturnNormal").GetAwaiter().GetResult()!;
             costCategories.Add(new CostCategory
             {
                 Name = "Return delivery normal rate",
@@ -572,7 +498,7 @@ public class SetupNewFileViewModel : ViewModelBase
                 TariffGroupTypeId = (int)TariffGroupType.EnergyCosts
             });
 
-            var retLow = _controller.UnitOfWork.EnergySubTypeRepo.SelectByDescription("ReturnLow");
+            var retLow = setup.EnergySubTypeRepo.SelectByDescription("ReturnLow").GetAwaiter().GetResult()!;
             costCategories.Add(new CostCategory
             {
                 Name = "Return delivery low rate",
@@ -636,7 +562,7 @@ public class SetupNewFileViewModel : ViewModelBase
         }
 
         // GAS
-        var gas = _controller.UnitOfWork.EnergyTypeRepo.SelectByName("Gas");
+        var gas = setup.EnergyTypeRepo.SelectByName("Gas").GetAwaiter().GetResult();
         if (gas != null)
         {
             costCategories.Add(new CostCategory
@@ -689,7 +615,7 @@ public class SetupNewFileViewModel : ViewModelBase
         }
 
         // WATER
-        var water = _controller.UnitOfWork.EnergyTypeRepo.SelectByName("Water");
+        var water = setup.EnergyTypeRepo.SelectByName("Water").GetAwaiter().GetResult();
         if (water != null)
         {
             costCategories.Add(new CostCategory
