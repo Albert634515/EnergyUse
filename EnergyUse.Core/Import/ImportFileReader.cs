@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using EnergyUse.Models;
 using OfficeOpenXml;
@@ -7,6 +8,13 @@ namespace EnergyUse.Core.Import;
 
 public static class ImportFileReader
 {
+    private const int BytesPerMiB = 1024 * 1024;
+    private const int MaxFileMiB = 16;
+    private const int MaxExpandedWorkbookMiB = 64;
+    private const int MaxWorkbookEntries = 1024;
+    private const int MaxRows = 100_000;
+    private const int MaxDelimitedFields = 1_000_000;
+
     private static readonly string[] CsvDateHeaders = ["Date", "RegistrationDate", "OpnameDatum", "Datum"];
 
     public static List<MeterReading> Read(string fileName, ImportDefinition definition, EnergyType energyType, Meter? meter)
@@ -16,11 +24,16 @@ public static class ImportFileReader
         if (definition.RequiredUnit != null && !string.Equals(energyType.UnitId, definition.RequiredUnit, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"{definition.Name} requires an energy type measured in {definition.RequiredUnit}.");
 
-        if (!definition.IsExcel)
-            return ReadCsv(fileName, definition, energyType, meter);
+        using var stream = File.OpenRead(fileName);
+        if (stream.Length > MaxFileMiB * BytesPerMiB)
+            throw new InvalidDataException($"The import file exceeds the {MaxFileMiB} MiB size limit.");
 
         ExcelPackage.License.SetNonCommercialPersonal("Albert634515");
-        using var stream = File.OpenRead(fileName);
+        if (!definition.IsExcel)
+            return ReadCsv(stream, definition, energyType, meter);
+
+        ValidateWorkbookSize(stream);
+        stream.Position = 0;
         using var workbook = new ExcelPackage(stream);
         var worksheet = string.IsNullOrEmpty(definition.Worksheet)
             ? workbook.Workbook.Worksheets.FirstOrDefault()
@@ -32,9 +45,40 @@ public static class ImportFileReader
         return readRows(worksheet, definition, energyType, meter);
     }
 
-    private static List<MeterReading> ReadCsv(string fileName, ImportDefinition definition, EnergyType energyType, Meter? meter)
+    private static void ValidateWorkbookSize(Stream stream)
     {
-        ExcelPackage.License.SetNonCommercialPersonal("Albert634515");
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+        if (archive.Entries.Count > MaxWorkbookEntries)
+            throw new InvalidDataException($"The Excel file contains more than {MaxWorkbookEntries} ZIP entries.");
+
+        const long maxBytes = MaxExpandedWorkbookMiB * BytesPerMiB;
+        var error = $"The Excel file exceeds the {MaxExpandedWorkbookMiB} MiB uncompressed size limit.";
+        long remainingDeclaredBytes = maxBytes;
+        foreach (var entry in archive.Entries)
+        {
+            if (entry.Length > remainingDeclaredBytes)
+                throw new InvalidDataException(error);
+            remainingDeclaredBytes -= entry.Length;
+        }
+
+        // Check the actual decompressed size before handing the workbook to EPPlus.
+        Span<byte> buffer = stackalloc byte[8192];
+        long remainingBytes = maxBytes;
+        foreach (var entry in archive.Entries)
+        {
+            using var content = entry.Open();
+            int bytesRead;
+            while ((bytesRead = content.Read(buffer)) > 0)
+            {
+                remainingBytes -= bytesRead;
+                if (remainingBytes < 0)
+                    throw new InvalidDataException(error);
+            }
+        }
+    }
+
+    private static List<MeterReading> ReadCsv(Stream stream, ImportDefinition definition, EnergyType energyType, Meter? meter)
+    {
         using var package = new ExcelPackage();
         var sheet = package.Workbook.Worksheets.Add("Import");
         var format = new ExcelTextFormat
@@ -45,13 +89,28 @@ public static class ImportFileReader
             EOL = "\n"
         };
         format.Culture.DateTimeFormat.ShortDatePattern = "yyyy-MM-dd";
-        var csv = File.ReadAllText(fileName, format.Encoding).Replace("\r\n", "\n").Replace('\r', '\n');
+        using var reader = new StreamReader(stream, format.Encoding, leaveOpen: true);
+        var csv = reader.ReadToEnd().Replace("\r\n", "\n").Replace('\r', '\n');
+        var lineCount = csv.AsSpan().Count('\n');
+        if (csv.Length > 0 && csv[^1] != '\n')
+            lineCount++;
+        if (lineCount > MaxRows)
+            throw new InvalidDataException($"The delimited import exceeds the {MaxRows:N0} line limit.");
+
+        // Separators inside quoted fields also count toward this parsing budget.
+        if (csv.AsSpan().Count(format.Delimiter) + lineCount > MaxDelimitedFields)
+            throw new InvalidDataException($"The delimited import exceeds the {MaxDelimitedFields:N0} field limit.");
+
         sheet.Cells["A1"].LoadFromText(csv, format);
         return readRows(sheet, definition, energyType, meter);
     }
 
     private static List<MeterReading> readRows(ExcelWorksheet sheet, ImportDefinition definition, EnergyType energyType, Meter? meter)
     {
+        var lastRow = sheet.Dimension?.End.Row ?? 0;
+        if (lastRow > MaxRows)
+            throw new InvalidDataException($"The import worksheet exceeds the {MaxRows:N0} row limit.");
+
         var columns = definition.Columns;
         var isDelimited = !definition.IsExcel;
         var culture = definition.CultureName == null ? CultureInfo.CurrentCulture : CultureInfo.GetCultureInfo(definition.CultureName);
@@ -62,7 +121,6 @@ public static class ImportFileReader
 
         List<MeterReading> readings = [];
         var firstNonEmptyRow = true;
-        var lastRow = sheet.Dimension?.End.Row ?? 0;
         var lastColumn = sheet.Dimension?.End.Column ?? 1;
         for (var row = definition.RowsBeforeData + 1; row <= lastRow; row++)
         {

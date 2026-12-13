@@ -1,5 +1,7 @@
 ﻿using System.IO;
 using System.Windows;
+using EnergyUse.Core.Manager;
+using Microsoft.Data.Sqlite;
 using WpfUI.Managers;
 
 namespace WpfUI.Services
@@ -18,10 +20,8 @@ namespace WpfUI.Services
             if (string.IsNullOrWhiteSpace(sourceDb))
             {
                 RunSetup();
-                return HasValidDatabase();
             }
-
-            if (!File.Exists(sourceDb))
+            else if (!File.Exists(sourceDb))
             {
                 var message = Languages.GetResourceString(
                     "MainErrorDbNotExist",
@@ -30,17 +30,28 @@ namespace WpfUI.Services
 
                 MessageBox.Show(message, "Database Missing", MessageBoxButton.OK, MessageBoxImage.Warning);
                 RunSetup();
-                return HasValidDatabase();
             }
 
-            return true;
+            return HasValidDatabase();
         }
 
         private static bool HasValidDatabase()
         {
             var sourceDb = Config.GetDbFileName();
             if (!string.IsNullOrWhiteSpace(sourceDb) && File.Exists(sourceDb))
-                return true;
+            {
+                try
+                {
+                    DatabaseSetup.CheckForUnexpectedTriggers(sourceDb);
+                    return true;
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or SqliteException)
+                {
+                    MessageBox.Show(ex.Message, "Database Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    Application.Current.Shutdown();
+                    return false;
+                }
+            }
 
             var message = Languages.GetResourceString(
                 "MainErrorDbNotSetup",

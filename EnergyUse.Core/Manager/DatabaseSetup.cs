@@ -36,6 +36,12 @@ public static class DatabaseSetup
         }
     }
 
+    public static void CheckForUnexpectedTriggers(string file)
+    {
+        using var connection = DatabaseBackup.Open(Path.GetFullPath(file), SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RejectUnexpectedTriggers(connection);
+    }
+
     public static void OpenExisting(string file)
     {
         var path = Path.GetFullPath(file);

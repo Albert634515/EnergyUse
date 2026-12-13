@@ -1,4 +1,5 @@
 ﻿using EnergyUse.Core.Controllers;
+using EnergyUse.Core.Manager;
 using EnergyUse.Models;
 using System.Data;
 using WinFormsEF.Views;
@@ -15,13 +16,13 @@ public partial class MainForm : Form
 
     public MainForm()
     {
-        _controller = new MainController(Managers.Config.GetDbFileName());
-        _controller.Initialize();
-        _controller.InitSettings = true;
-
         try
         {
             initializeDb(this);
+            var database = Managers.Config.GetDbFileName();
+            DatabaseSetup.CheckForUnexpectedTriggers(database);
+            _controller = new MainController(database);
+            _controller.Initialize();
 
             Managers.Settings.SetLanguage();
             InitializeComponent();
@@ -41,7 +42,8 @@ public partial class MainForm : Form
         }
         finally
         {
-            _controller.InitSettings = false;
+            if (_controller != null)
+                _controller.InitSettings = false;
         }
     }
 

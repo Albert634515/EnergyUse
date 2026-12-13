@@ -3,6 +3,7 @@ using EnergyUse.Core.Import;
 using EnergyUse.Core.Manager;
 using EnergyUse.Models;
 using Microsoft.Data.Sqlite;
+using System.IO.Compression;
 using Xunit;
 
 namespace EnergyUse.Tests;
@@ -486,6 +487,67 @@ public class MeterReadingImportTests : IDisposable
         Assert.Equal(file, verify.Settings.Single(setting => setting.Key == kept.LastFileSetting(1)).KeyValue);
         Assert.True(File.Exists(file));
         Assert.Equal(100m, Assert.Single(verify.MeterReadings).RateNormal);
+    }
+
+    [Theory]
+    [InlineData(ImportFileType.CSV)]
+    [InlineData(ImportFileType.TXT)]
+    [InlineData(ImportFileType.XLSX)]
+    public void ImportRejectsFilesOverTheSizeLimit(ImportFileType fileType)
+    {
+        var definition = new ImportDefinition("test", "Test", fileType, new ImportColumns(1, 2));
+        var file = Path.Combine(_directory, "oversize" + definition.Extension);
+        using (var stream = File.Create(file))
+            stream.SetLength(16 * 1024 * 1024 + 1);
+
+        var error = Assert.Throws<InvalidDataException>(() => ImportFileReader.Read(file, definition, new EnergyType(), null));
+        Assert.Contains("16 MiB", error.Message);
+    }
+
+    [Theory]
+    [InlineData('\n', 100_001, "line limit")]
+    [InlineData(';', 1_000_000, "field limit")]
+    public void CsvRejectsInputOverTheParsingLimits(char character, int count, string message)
+    {
+        var file = Path.Combine(_directory, "import.csv");
+        File.WriteAllText(file, new string(character, count));
+
+        var error = Assert.Throws<InvalidDataException>(() => ImportFileReader.Read(file, greenChoice, new EnergyType(), null));
+        Assert.Contains(message, error.Message);
+    }
+
+    [Fact]
+    public void ExcelRejectsWorkbookOverTheUncompressedSizeLimit()
+    {
+        var file = Path.Combine(_directory, "oversize.xlsx");
+        using (var archive = ZipFile.Open(file, ZipArchiveMode.Create))
+        using (var part = archive.CreateEntry("data.bin").Open())
+        {
+            var buffer = new byte[1024 * 1024];
+            for (var index = 0; index < 65; index++)
+                part.Write(buffer);
+        }
+
+        var definition = new ImportDefinition("test", "Test", ImportFileType.XLSX, new ImportColumns(1, 2));
+        var error = Assert.Throws<InvalidDataException>(() => ImportFileReader.Read(file, definition, new EnergyType(), null));
+        Assert.Contains("uncompressed size limit", error.Message);
+    }
+
+    [Fact]
+    public void ExcelRejectsWorksheetOverTheRowLimit()
+    {
+        var file = Path.Combine(_directory, "import.xlsx");
+        OfficeOpenXml.ExcelPackage.License.SetNonCommercialPersonal("Albert634515");
+        using (var package = new OfficeOpenXml.ExcelPackage())
+        {
+            var sheet = package.Workbook.Worksheets.Add("Readings");
+            sheet.Cells[100_001, 1].Value = day;
+            package.SaveAs(new FileInfo(file));
+        }
+
+        var definition = new ImportDefinition("test", "Test", ImportFileType.XLSX, new ImportColumns(1, 2));
+        var error = Assert.Throws<InvalidDataException>(() => ImportFileReader.Read(file, definition, new EnergyType(), null));
+        Assert.Contains("row limit", error.Message);
     }
 
     [Fact]

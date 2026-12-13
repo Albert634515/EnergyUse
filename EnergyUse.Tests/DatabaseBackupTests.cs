@@ -155,6 +155,21 @@ public class DatabaseBackupTests : IDisposable
     }
 
     [Fact]
+    public void UnexpectedTriggerIsRejectedAtStartupSelectionAndRestore()
+    {
+        var candidate = DatabaseBackup.Create(database, backups);
+        using (var connection = open(candidate))
+            execute(connection, "CREATE TRIGGER ExtraTrigger AFTER INSERT ON Addresses BEGIN SELECT 1; END");
+
+        var safetyDirectory = Path.Combine(_directory, "safety");
+        Assert.Contains("ExtraTrigger", Assert.Throws<InvalidDataException>(() => DatabaseSetup.CheckForUnexpectedTriggers(candidate)).Message);
+        Assert.Throws<InvalidDataException>(() => DatabaseSetup.OpenExisting(candidate));
+        Assert.Throws<InvalidDataException>(() => DatabaseBackup.Restore(candidate, database, safetyDirectory));
+        Assert.Equal("original", read(database));
+        Assert.False(Directory.Exists(safetyDirectory));
+    }
+
+    [Fact]
     public void SetupSupportsSemicolonsAndCreatesBothAddressForeignKeys()
     {
         var target = Path.Combine(_directory, "new;2026.db");

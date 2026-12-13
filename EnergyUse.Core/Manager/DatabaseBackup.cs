@@ -109,8 +109,18 @@ public static class DatabaseBackup
         return path;
     }
 
+    internal static void RejectUnexpectedTriggers(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        // EnergyUse does not define any SQLite triggers.
+        command.CommandText = "SELECT name FROM main.sqlite_schema WHERE type = 'trigger' LIMIT 1";
+        if (command.ExecuteScalar() is string name)
+            throw new InvalidDataException($"The database contains an unexpected SQLite trigger: '{name}'.");
+    }
+
     internal static void Validate(SqliteConnection connection)
     {
+        RejectUnexpectedTriggers(connection);
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA integrity_check";
         using (var reader = command.ExecuteReader())
