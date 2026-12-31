@@ -40,8 +40,7 @@ public class SettlementCompact : SettlementBase
             {
                 if (!isFirstPage)
                     document.Add(new AreaBreak());
-                document.Add(new Paragraph(
-                    $"Settlement period: {selectedItem.StartRange:dd-MM-yyyy} - {selectedItem.EndRange:dd-MM-yyyy}"));
+                document.Add(await getHeaderParagraph(selectedItem, address));
                 document.Add(new Paragraph($"No meter found for energy type {selectedItem.EnergyType.Name}"));
                 isFirstPage = false;
                 continue;
@@ -55,7 +54,7 @@ public class SettlementCompact : SettlementBase
                 //Header
                 if (!isFirstPage)
                     document.Add(new AreaBreak());
-                document.Add(getHeaderParagraph(item, address, meter));
+                document.Add(await getHeaderParagraph(item, address, meter));
 
                 isFirstPage = false;
                 energyType = item.EnergyType;

@@ -311,7 +311,7 @@ public class SettlementBase : ReportBase
         table.AddFooterCell(GetBoldTextGrey(roundMoney(totalVat).ToString("##0.00")));
         table.AddFooterCell(GetBoldTextGrey(roundMoney(totalValue + totalVat).ToString("##0.00")));
 
-        table.AddFooterCell(GetBoldText("Per Month", 1, showRates ? 5 : 5, iText.Layout.Properties.TextAlignment.LEFT));
+        table.AddFooterCell(GetBoldText("Extrapolated to a full month", 1, showRates ? 5 : 5, iText.Layout.Properties.TextAlignment.LEFT));
         table.AddFooterCell(GetBoldText(roundMoney(totalValue / monthCount).ToString("##0.00")));
         table.AddFooterCell(GetBoldText(roundMoney(totalVat / monthCount).ToString("##0.00")));
         table.AddFooterCell(GetBoldText(roundMoney((totalValue + totalVat) / monthCount).ToString("##0.00")));
@@ -409,15 +409,27 @@ public class SettlementBase : ReportBase
         return subTotalName;
     }
 
-    internal static Paragraph getHeaderParagraph(SelectedEnergyType item, Models.Address address, Models.Meter meter)
+    internal async Task<Paragraph> getHeaderParagraph(SelectedEnergyType item, Models.Address address, Models.Meter? meter = null)
     {
-        var meterName = string.IsNullOrWhiteSpace(meter.Number)
-            ? meter.Description
-            : $"{meter.Description} ({meter.Number})";
-        var headerText = $"Settlement period: {item.StartRange:dd-MM-yyyy} - {item.EndRange:dd-MM-yyyy}" +
-                         $"{Environment.NewLine}Meter: {meterName}";
+        var tariffGroupId = item.TarifGroup > 0 ? item.TarifGroup : address.DefaultTariffGroupId;
+        var tariffGroup = tariffGroupId > 0
+            ? await _unitOfWork.TariffGroupRepo.Get(tariffGroupId.Value)
+            : null;
+        var tariffGroupName = tariffGroup?.Description
+            ?? (tariffGroupId > 0 ? $"Unknown (ID {tariffGroupId})" : "None");
+        var header = new Paragraph()
+            .Add(new Text($"Tariff group: {tariffGroupName}").SimulateBold())
+            .Add($"\nSettlement period: {item.StartRange:dd-MM-yyyy} - {item.EndRange:dd-MM-yyyy}");
 
-        return new Paragraph(headerText);
+        if (meter != null)
+        {
+            var meterName = string.IsNullOrWhiteSpace(meter.Number)
+                ? meter.Description
+                : $"{meter.Description} ({meter.Number})";
+            header.Add($"\nMeter: {meterName}");
+        }
+
+        return header;
     }
 
     internal async Task<Table> getMeterReadingSummary(SelectedEnergyType item, long addressId, long meterId,

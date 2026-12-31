@@ -44,7 +44,11 @@ public class DateSelectionViewModel : ViewModelBase
     public TariffGroup? SelectedTariffGroup
     {
         get => _selectedTariffGroup;
-        set { SetProperty(ref _selectedTariffGroup, value); }
+        set
+        {
+            if (SetProperty(ref _selectedTariffGroup, value))
+                NotifyChanged();
+        }
     }
 
     private DateTime? _dateFrom;

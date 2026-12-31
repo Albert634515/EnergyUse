@@ -513,6 +513,7 @@ public class CalculationTests
     public async Task SettlementReportsExcludeTheClosingReadingDeltaAndChargeOnlyOneDay(bool splitByType)
     {
         using var db = new TestDatabase();
+        db.Context.TariffGroups.Single(group => group.Id == 1).Description = "Test energy tariff";
         db.AddCategory(2, 3, 5);
         db.AddRate(1, 0.25m, day, day.AddDays(1));
         db.AddRate(2, 1m, day, day.AddDays(1));
@@ -528,7 +529,7 @@ public class CalculationTests
         var selection = new SelectedEnergyType
         {
             EnergyType = db.Context.EnergyTypes.Single(type => type.Id == 1),
-            TarifGroup = 1, StartRange = day, EndRange = day.AddDays(1)
+            TarifGroup = splitByType ? 1 : 0, StartRange = day, EndRange = day.AddDays(1)
         };
         var parameters = new ParameterSelection
         {
@@ -544,6 +545,8 @@ public class CalculationTests
             using var pdf = new iText.Kernel.Pdf.PdfDocument(new iText.Kernel.Pdf.PdfReader(path));
             var text = string.Join("\n", Enumerable.Range(1, pdf.GetNumberOfPages())
                 .Select(number => iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(pdf.GetPage(number))));
+            Assert.StartsWith("Tariff group: Test energy tariff", text);
+            Assert.Contains("Extrapolated to a full month", text);
             Assert.Contains(3.50m.ToString("##0.00"), text);
             Assert.DoesNotContain(99m.ToString("##0.00"), text);
             Assert.Contains("100", text);

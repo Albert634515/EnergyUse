@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.Text.Json;
 using System.Windows.Input;
 using EnergyUse.Core.Controllers;
 using EnergyUse.Models;
@@ -38,8 +39,7 @@ public class SettlementReportViewModel : ViewModelBase
                 _isChangingAddress = true;
                 try
                 {
-                    setDateSelectionsForAddress(value.Id);
-                    setLastSelectedPeriod(value.Id);
+                    restoreLastSelection(value.Id);
                 }
                 finally
                 {
@@ -184,7 +184,7 @@ public class SettlementReportViewModel : ViewModelBase
         if (saved != null && long.TryParse(saved, out long id))
             last = AddressList.FirstOrDefault(a => a.Id == id);
 
-        // Pas nu SelectedAddress zetten (roept setDateSelections + setLastSelectedPeriod aan)
+        // Setting the address restores its last report selection.
         SelectedAddress = last
                         ?? currentAddress
                         ?? AddressList.FirstOrDefault(a => a.DefaultAddress == true)
@@ -195,15 +195,59 @@ public class SettlementReportViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsValid));
     }
 
-    private void setLastSelectedPeriod(long addressId)
+    private sealed record ManualPeriod(long EnergyTypeId, DateTime StartDate, DateTime EndDate, long TariffGroupId);
+
+    private static string manualPeriodsKey(long addressId) => $"SettlementManualPeriods_A{addressId}";
+
+    private void restoreLastSelection(long addressId)
     {
+        DateSelections.Clear();
         SelectedPredefinedPeriod = null;
 
-        var key = $"{addressId}_LastPreSelectedPeriod";
-        var saved = _settings.Get(key);
-
-        if (saved != null && long.TryParse(saved, out long periodId))
+        var saved = _settings.Get($"{addressId}_LastPreSelectedPeriod");
+        if (long.TryParse(saved, out long periodId))
             SelectedPredefinedPeriod = PredefinedPeriods.FirstOrDefault(p => p.Id == periodId);
+
+        if (SelectedPredefinedPeriod != null)
+            return;
+
+        restoreManualPeriods(addressId);
+        if (DateSelections.Count == 0)
+            setDateSelectionsForAddress(addressId);
+    }
+
+    private void restoreManualPeriods(long addressId)
+    {
+        var saved = _settings.Get(manualPeriodsKey(addressId));
+        if (string.IsNullOrWhiteSpace(saved))
+            return;
+
+        ManualPeriod[]? periods;
+        try
+        {
+            periods = JsonSerializer.Deserialize<ManualPeriod[]>(saved);
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        if (periods is not { Length: > 0 })
+            return;
+
+        var energyTypes = _controller.UnitOfWork.EnergyTypeRepo.SelectByAddressId(addressId).GetAwaiter().GetResult();
+        var energyTypeIds = energyTypes.Select(type => type.Id).ToHashSet();
+        foreach (var period in periods)
+        {
+            if (period == null || !energyTypeIds.Contains(period.EnergyTypeId) || period.EndDate < period.StartDate)
+                continue;
+
+            var vm = addDateSelectionForAddress(addressId);
+            vm.SetEnergyType(period.EnergyTypeId);
+            vm.DateFrom = period.StartDate;
+            vm.DateTill = period.EndDate;
+            vm.SetTarifGroup(period.TariffGroupId);
+        }
     }
 
     private void setDateSelectionsForAddress(long addressId)
@@ -239,7 +283,7 @@ public class SettlementReportViewModel : ViewModelBase
         return newCount;
     }
 
-    private void addDateSelectionForAddress(long addressId)
+    private DateSelectionViewModel addDateSelectionForAddress(long addressId)
     {
         var vm = new DateSelectionViewModel(onDateSelectionChanged)
         {
@@ -262,6 +306,7 @@ public class SettlementReportViewModel : ViewModelBase
             vm.RemoveButtonVisible = false;
 
         OnPropertyChanged(nameof(IsValid));
+        return vm;
     }
 
     private void removeDateSelection(DateSelectionViewModel vm)
@@ -287,13 +332,7 @@ public class SettlementReportViewModel : ViewModelBase
             clearPredefinedPeriodSelection();
     }
 
-    private void clearPredefinedPeriodSelection()
-    {
-        if (SelectedAddress != null)
-            _settings.Save($"{SelectedAddress.Id}_LastPreSelectedPeriod", string.Empty);
-
-        SelectedPredefinedPeriod = null;
-    }
+    private void clearPredefinedPeriodSelection() => SelectedPredefinedPeriod = null;
 
     private void applyPredefinedPeriod(PreDefinedPeriod period)
     {
@@ -336,13 +375,7 @@ public class SettlementReportViewModel : ViewModelBase
             ReportType = Enum.Parse<EnergyUse.Common.Enums.ReportType>(SelectedReportType?.Description ?? "None")
         };
 
-        if (SelectedPredefinedPeriod != null)
-        {
-            result.PreSelectedPeriodId = SelectedPredefinedPeriod.Id;
-
-            var key = $"{SelectedAddress?.Id}_LastPreSelectedPeriod";
-            _settings.Save(key, SelectedPredefinedPeriod.Id.ToString());
-        }
+        result.PreSelectedPeriodId = SelectedPredefinedPeriod?.Id ?? 0;
 
         foreach (var vm in DateSelections)
         {
@@ -362,9 +395,22 @@ public class SettlementReportViewModel : ViewModelBase
         {
             result.StartRange = result.SelectedEnergyTypeList.Min(x => x.StartRange);
             result.EndRange = result.SelectedEnergyTypeList.Max(x => x.EndRange);
+            saveLastSelection(result);
         }
 
         return result;
+    }
+
+    private void saveLastSelection(ParameterSelection result)
+    {
+        if (result.PreSelectedPeriodId == 0)
+        {
+            var periods = result.SelectedEnergyTypeList.Select(selection => new ManualPeriod(
+                selection.EnergyType.Id, selection.StartRange, selection.EndRange, selection.TarifGroup));
+            _settings.Save(manualPeriodsKey(result.AddressId), JsonSerializer.Serialize(periods));
+        }
+
+        _settings.Save($"{result.AddressId}_LastPreSelectedPeriod", result.PreSelectedPeriodId.ToString());
     }
 
     private async void OnSelect()

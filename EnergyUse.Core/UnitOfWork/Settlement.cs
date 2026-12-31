@@ -13,6 +13,7 @@ public class Settlement : IUnitOfWork
     public RepoVatTarif VatTarifRepo;
     public RepoMeter MeterRepo;
     public RepoMeterReading MeterReadingRepo;
+    public RepoTariffGroup TariffGroupRepo;
     public RepoPayment PaymentRepo;
     public RepoPredefinedPeriodDate PredefinedPeriodDateRepo;
 
@@ -25,6 +26,7 @@ public class Settlement : IUnitOfWork
         VatTarifRepo = new RepoVatTarif(_context);
         MeterRepo = new RepoMeter(_context);
         MeterReadingRepo = new RepoMeterReading(_context);
+        TariffGroupRepo = new RepoTariffGroup(_context);
         PaymentRepo = new RepoPayment(_context);
         PredefinedPeriodDateRepo = new RepoPredefinedPeriodDate(_context);
     }
