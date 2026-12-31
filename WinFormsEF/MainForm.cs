@@ -11,6 +11,7 @@ public partial class MainForm : Form
     #region FormProperties
 
     private MainController _controller;
+    private frmBatteryAdvice _batteryAdvice;
 
     #endregion
 
@@ -154,6 +155,22 @@ public partial class MainForm : Form
     {
         using frmPayBackTime frmPayBackTime = new();
         frmPayBackTime.ShowDialog();
+    }
+
+    private void tsbBatteryAdvice_Click(object sender, EventArgs e)
+    {
+        if (_batteryAdvice is { IsDisposed: false } existing)
+        {
+            if (existing.WindowState == FormWindowState.Minimized)
+                existing.WindowState = FormWindowState.Normal;
+            existing.Activate();
+            return;
+        }
+
+        var advice = new frmBatteryAdvice((CboAddress.SelectedItem as Address)?.Id);
+        _batteryAdvice = advice;
+        advice.FormClosed += (_, _) => _batteryAdvice = null;
+        advice.Show(this);
     }
 
     private async void tsbPdfReport_Click(object sender, EventArgs e)

@@ -75,6 +75,8 @@
   <ItemGroup>
     <Resource Include="Resources\add_24x24.png" />
     <Resource Include="Resources\calculator_24x24.png" />
+    <Resource Include="..\EnergyUse.Common\Resources\battery_24x24.png" Link="Resources\battery_24x24.png" />
+    <Resource Include="..\EnergyUse.Common\Resources\battery.ico" Link="Resources\battery.ico" />
     <Resource Include="Resources\EnergyUse.png" />
     <Resource Include="Resources\export_24x24.png" />
     <Resource Include="Resources\open-file-folder-icon.png" />

@@ -73,6 +73,7 @@
             reportsToolStripMenuItem = new ToolStripMenuItem();
             settlementToolStripMenuItem = new ToolStripMenuItem();
             rateReportToolStripMenuItem = new ToolStripMenuItem();
+            batteryAdviceToolStripMenuItem = new ToolStripMenuItem();
             infoToolStripMenuItem = new ToolStripMenuItem();
             toolStrip1 = new ToolStrip();
             tsbData = new ToolStripButton();
@@ -85,6 +86,7 @@
             toolStripSeparator3 = new ToolStripSeparator();
             tsbPdfReport = new ToolStripButton();
             tsbPayBackTime = new ToolStripButton();
+            tsbBatteryAdvice = new ToolStripButton();
             toolStripSeparator4 = new ToolStripSeparator();
             tsbRefresh = new ToolStripButton();
             tsbClose = new ToolStripButton();
@@ -366,7 +368,7 @@
             // 
             // reportsToolStripMenuItem
             // 
-            reportsToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { settlementToolStripMenuItem, rateReportToolStripMenuItem });
+            reportsToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { settlementToolStripMenuItem, rateReportToolStripMenuItem, batteryAdviceToolStripMenuItem });
             reportsToolStripMenuItem.Name = "reportsToolStripMenuItem";
             resources.ApplyResources(reportsToolStripMenuItem, "reportsToolStripMenuItem");
             // 
@@ -381,6 +383,12 @@
             rateReportToolStripMenuItem.Name = "rateReportToolStripMenuItem";
             resources.ApplyResources(rateReportToolStripMenuItem, "rateReportToolStripMenuItem");
             rateReportToolStripMenuItem.Click += rateReportToolStripMenuItem_Click;
+            //
+            // batteryAdviceToolStripMenuItem
+            //
+            batteryAdviceToolStripMenuItem.Name = "batteryAdviceToolStripMenuItem";
+            batteryAdviceToolStripMenuItem.Text = "Home Battery Advice";
+            batteryAdviceToolStripMenuItem.Click += tsbBatteryAdvice_Click;
             // 
             // infoToolStripMenuItem
             // 
@@ -391,7 +399,7 @@
             // toolStrip1
             // 
             toolStrip1.ImageScalingSize = new Size(20, 20);
-            toolStrip1.Items.AddRange(new ToolStripItem[] { tsbData, toolStripSeparator1, tsbImportData, toolStripSeparator2, tsbUsageGraph, tsbCompareChart, tsbRates, toolStripSeparator3, tsbPdfReport, tsbPayBackTime, toolStripSeparator4, tsbRefresh, tsbClose });
+            toolStrip1.Items.AddRange(new ToolStripItem[] { tsbData, toolStripSeparator1, tsbImportData, toolStripSeparator2, tsbUsageGraph, tsbCompareChart, tsbRates, toolStripSeparator3, tsbPdfReport, tsbPayBackTime, tsbBatteryAdvice, toolStripSeparator4, tsbRefresh, tsbClose });
             resources.ApplyResources(toolStrip1, "toolStrip1");
             toolStrip1.Name = "toolStrip1";
             helpProvider1.SetShowHelp(toolStrip1, (bool)resources.GetObject("toolStrip1.ShowHelp"));
@@ -459,6 +467,14 @@
             resources.ApplyResources(tsbPayBackTime, "tsbPayBackTime");
             tsbPayBackTime.Name = "tsbPayBackTime";
             tsbPayBackTime.Click += tsbPayBackTime_Click;
+            //
+            // tsbBatteryAdvice
+            //
+            tsbBatteryAdvice.Name = "tsbBatteryAdvice";
+            tsbBatteryAdvice.Text = "Home Battery Advice";
+            tsbBatteryAdvice.Image = WinFormsUI.Properties.Resources.battery_24x24;
+            tsbBatteryAdvice.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
+            tsbBatteryAdvice.Click += tsbBatteryAdvice_Click;
             // 
             // toolStripSeparator4
             // 
@@ -594,6 +610,7 @@
         private ToolStripButton tsbRates;
         private ToolStripButton tsbPdfReport;
         private ToolStripButton tsbPayBackTime;
+        private ToolStripButton tsbBatteryAdvice;
         private ToolStripButton tsbRefresh;
         private GroupBox tbTop;
         private ComboBox CboEnergyType;
@@ -639,5 +656,6 @@
         private ToolStripMenuItem settlementToolStripMenuItem;
         private ToolStripMenuItem paymentsToolStripMenuItem;
         private ToolStripMenuItem rateReportToolStripMenuItem;
+        private ToolStripMenuItem batteryAdviceToolStripMenuItem;
     }
 }

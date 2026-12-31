@@ -17,6 +17,7 @@ namespace WpfUI.ViewModels;
 public class MainViewModel : ViewModelBase
 {
     private readonly MainController _controller;
+    private BatteryAdviceWindow? _batteryAdvice;
     private readonly ISettingsService _settings;
     private ILanguageService _LanguageService { get; set; }
 
@@ -41,6 +42,7 @@ public class MainViewModel : ViewModelBase
         PdfReportCommand = new RelayCommand(async _ => await getSettlementReport());
         RateReportCommand = new RelayCommand(async _ => await getRateReport());
         PaybackCommand = new RelayCommand(_ => new PayBackTimeWindow(Application.Current.MainWindow).ShowDialog());
+        BatteryAdviceCommand = new RelayCommand(_ => ShowBatteryAdvice());
         RecalculateCommand = new RelayCommand(_ => recalculateCurrentSelection());
         RecalculateAllCommand = new RelayCommand(_ => recalculateAll());
 
@@ -317,6 +319,37 @@ public class MainViewModel : ViewModelBase
     public ICommand PdfReportCommand { get; }
     public ICommand RateReportCommand { get; }
     public ICommand PaybackCommand { get; }
+    public ICommand BatteryAdviceCommand { get; }
+
+    private void ShowBatteryAdvice()
+    {
+        if (_batteryAdvice is { } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+
+        var main = Application.Current.MainWindow;
+        var advice = new BatteryAdviceWindow(SelectedAddress?.Id) { Owner = main };
+        _batteryAdvice = advice;
+        void CloseAdvice(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (e.Cancel)
+                return;
+            advice.Close();
+            e.Cancel = _batteryAdvice != null;
+        }
+
+        main.Closing += CloseAdvice;
+        advice.Closed += (_, _) =>
+        {
+            main.Closing -= CloseAdvice;
+            _batteryAdvice = null;
+        };
+        advice.Show();
+    }
     public ICommand RecalculateCommand { get; }
     public ICommand RecalculateAllCommand { get; }
 

@@ -61,6 +61,7 @@
             <MenuItem Header="_Reports">
                 <MenuItem Header="Settlement" Command="{Binding PdfReportCommand}"/>
                 <MenuItem Header="Rate Report" Command="{Binding RateReportCommand}"/>
+                <MenuItem Header="Home Battery Advice" Command="{Binding BatteryAdviceCommand}"/>
             </MenuItem>
 
             <!-- INFO -->
@@ -132,6 +133,13 @@
                     <DockPanel LastChildFill="False">
                         <Image Width="20" Height="20" Source="/WpfUI;component/Resources/calculator_24x24.png" DockPanel.Dock="Left"/>
                         <TextBlock Text="ROI" Margin="5,0,0,0"/>
+                    </DockPanel>
+                </Button>
+
+                <Button Command="{Binding BatteryAdviceCommand}" AutomationProperties.Name="Home Battery Advice">
+                    <DockPanel LastChildFill="False">
+                        <Image Width="20" Height="20" Source="/WpfUI;component/Resources/battery_24x24.png" DockPanel.Dock="Left"/>
+                        <TextBlock Text="Home Battery Advice" Margin="5,0,0,0"/>
                     </DockPanel>
                 </Button>
 
